@@ -5,6 +5,7 @@
  *    toast (same sentence) and never navigate — the chunk stays unrequested.
  *  - Theme toggle switches light/dark through the existing token mechanism.
  */
+import { type ComponentType } from 'react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -13,13 +14,16 @@ import { Route, Routes } from 'react-router';
 import { Globe } from 'lucide-react';
 
 import { AppRail } from '@/components/shell/app-rail';
-import { AppShell } from '@/components/shell/app-shell';
+import { AppModuleRoute, AppShell } from '@/components/shell/app-shell';
+import { useNarrativeWorlds } from '@/api/queries';
 import { SettingsModalProvider } from '@/components/layout/settings-modal-context';
 import { ThemeProvider } from '@/components/theme-provider';
 import { i18n } from '@/lib/i18n/config';
-import { RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
+import { appsForEntrance, RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
+import { BrowserClient } from '@/lib/nexus';
+import { useSetActiveCreatorId } from '@/lib/active-creator-context';
 
 vi.mock('@/components/canvas/canvas-nav-commands', () => ({
   CanvasNavCommands: () => null,
@@ -32,7 +36,7 @@ vi.mock('@/components/brand/nexus-logo', () => ({
   NexusLogo: () => <div data-testid="nexus-logo">Nexus</div>,
 }));
 
-function useShellHandlers() {
+function useShellHandlers(worlds: Array<{ world_id: string; title: string }> = []) {
   useHandlers(
     http.get('/v1/daemon/creators', () =>
       HttpResponse.json({
@@ -41,6 +45,7 @@ function useShellHandlers() {
       }),
     ),
     http.post('/v1/daemon/agent-host/scan', () => HttpResponse.json({ agents: [] })),
+    http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds })),
   );
 }
 
@@ -56,7 +61,7 @@ function renderShell(entrance: 'content-creator' | 'developer' = 'content-creato
         </Routes>
       </SettingsModalProvider>
     </ThemeProvider>,
-    { activeCreatorId: 'creator-a' },
+    { activeCreatorId: 'creator-a', client: new BrowserClient() },
   );
 }
 
@@ -99,6 +104,7 @@ function makeLoadSpies(): LoadSpies {
 describe('AppShell', () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    window.localStorage.setItem('nexus-web-locale', 'zh-CN');
     document.documentElement.classList.remove('dark');
     await i18n.changeLanguage('zh-CN');
   });
@@ -146,6 +152,191 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.documentElement.classList.contains('dark')).toBe(true));
     await user.click(themeButton());
     await waitFor(() => expect(document.documentElement.classList.contains('dark')).toBe(false));
+  });
+
+  it('creator with a world: memory rail item unlocks, session stays locked', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    renderShell('content-creator');
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).not.toHaveAttribute('aria-disabled'),
+    );
+    expect(screen.getByTestId('rail-item-memory').tagName).toBe('A');
+    expect(screen.getByTestId('rail-item-session')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('creator without a world: memory rail item stays locked with the reason copy', async () => {
+    useShellHandlers();
+    renderShell('content-creator');
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
+    const memory = screen.getByTestId('rail-item-memory');
+    expect(memory).toHaveAttribute('title', '世界开始运转后解锁「记忆」');
+    expect(screen.getByTestId('rail-item-session')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('navigates from /worlds to /memory via the Memory rail link without hanging on Suspense', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    const memoryDef = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    const originalLoad = memoryDef.load;
+    // Delayed chunk load exposes the lazy-identity loop: recreating lazy() on each
+    // suspended retry restarts the timer and never commits.
+    memoryDef.load = () =>
+      new Promise<{ default: ComponentType }>((resolve) =>
+        setTimeout(() => resolve({ default: () => <div data-testid="memory-lazy-page">memory</div> }), 30),
+      );
+    try {
+      renderInApp(
+        <ThemeProvider>
+          <SettingsModalProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/worlds" element={<AppModuleRoute appId="world" />} />
+                <Route path="/memory" element={<AppModuleRoute appId="memory" />} />
+              </Route>
+            </Routes>
+          </SettingsModalProvider>
+        </ThemeProvider>,
+        { activeCreatorId: 'creator-a', client: new BrowserClient(), initialRouterEntries: ['/worlds'] },
+      );
+      const memoryLink = await waitFor(() => {
+        const item = screen.getByTestId('rail-item-memory');
+        expect(item.tagName).toBe('A');
+        return item;
+      });
+      await userEvent.setup().click(memoryLink);
+      expect(await screen.findByTestId('memory-lazy-page', undefined, { timeout: 3000 })).toBeInTheDocument();
+    } finally {
+      memoryDef.load = originalLoad;
+    }
+  });
+
+  it('switching active creator to one without worlds never unlocks memory from the previous creator cache', async () => {
+    let switched = false;
+    let finishCreatorB!: () => void;
+    const creatorBGate = new Promise<void>((resolve) => {
+      finishCreatorB = resolve;
+    });
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', async () => {
+        if (!switched) {
+          return HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'A World' }] });
+        }
+        await creatorBGate;
+        return HttpResponse.json({ worlds: [] });
+      }),
+    );
+    function SwitchCreator() {
+      const setActiveCreatorId = useSetActiveCreatorId();
+      return (
+        <button type="button" onClick={() => setActiveCreatorId('creator-b')}>
+          switch
+        </button>
+      );
+    }
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    renderInApp(
+      <ThemeProvider>
+        <SettingsModalProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="*" element={<SwitchCreator />} />
+            </Route>
+          </Routes>
+        </SettingsModalProvider>
+      </ThemeProvider>,
+      { activeCreatorId: 'creator-a', client: new BrowserClient() },
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('rail-item-memory').tagName).toBe('A');
+      expect(window.localStorage.getItem('nexus-activation:creator-a')).toContain('memory');
+    });
+
+    switched = true;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'switch' }));
+    // While B's worlds request is in flight, A's cached list must not unlock B.
+    expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+    expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true');
+
+    finishCreatorB();
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
+    expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+  });
+
+  it('issues a single worlds GET when /memory mounts scoped and unscoped observers', async () => {
+    let worldsCalls = 0;
+    useHandlers(
+      http.get('/v1/daemon/creators', () =>
+        HttpResponse.json({
+          items: [{ creator_id: 'creator-a', display_name: 'Alice' }],
+          pagination: { limit: 20, has_more: false },
+        }),
+      ),
+      http.post('/v1/daemon/agent-host/scan', () => HttpResponse.json({ agents: [] })),
+      http.get('/v1/daemon/narrative/worlds', async () => {
+        worldsCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'World One' }] });
+      }),
+    );
+    function UnscopedWorldsObserver() {
+      useNarrativeWorlds();
+      return <div data-testid="unscoped-memory">memory</div>;
+    }
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    renderInApp(
+      <ThemeProvider>
+        <SettingsModalProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/memory" element={<UnscopedWorldsObserver />} />
+            </Route>
+          </Routes>
+        </SettingsModalProvider>
+      </ThemeProvider>,
+      { activeCreatorId: 'creator-a', client: new BrowserClient(), initialRouterEntries: ['/memory'] },
+    );
+    expect(await screen.findByTestId('unscoped-memory')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'),
+    );
+    expect(worldsCalls).toBe(1);
+  });
+
+  it('uses the replacement load function when an app loader is swapped', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    const memoryDef = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    const originalLoad = memoryDef.load;
+    const firstLoad = vi.fn<AppDef['load']>(() =>
+      Promise.resolve({ default: () => <div data-testid="memory-v1">v1</div> }),
+    );
+    const secondLoad = vi.fn<AppDef['load']>(() =>
+      Promise.resolve({ default: () => <div data-testid="memory-v2">v2</div> }),
+    );
+    const mount = () =>
+      renderInApp(<AppModuleRoute appId="memory" />, {
+        activeCreatorId: 'creator-a',
+        client: new BrowserClient(),
+      });
+    try {
+      memoryDef.load = firstLoad;
+      const first = mount();
+      expect(await screen.findByTestId('memory-v1')).toBeInTheDocument();
+      first.unmount();
+
+      memoryDef.load = secondLoad;
+      const second = mount();
+      expect(await screen.findByTestId('memory-v2')).toBeInTheDocument();
+      expect(firstLoad).toHaveBeenCalledTimes(1);
+      expect(secondLoad).toHaveBeenCalledTimes(1);
+      second.unmount();
+    } finally {
+      memoryDef.load = originalLoad;
+    }
   });
 });
 

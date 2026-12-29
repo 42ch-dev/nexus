@@ -8,7 +8,8 @@
  * a locked app redirects to the entrance land route (with the § Copy reason as
  * toast) BEFORE the lazy factory is created, so its chunk is never requested.
  */
-import { Suspense, lazy, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useEffect, useRef, type ComponentType, type LazyExoticComponent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 
@@ -22,8 +23,10 @@ import { ServiceDegradedBanner } from '@/components/setup/service-degraded-surfa
 import { Topnav } from '@/components/shell/topnav';
 import { AppRail } from '@/components/shell/app-rail';
 import { LoadingState } from '@/components/ui/states';
-import { appsForEntrance, isAppLocked, type AppId } from '@/lib/app-registry';
-import { useActivation } from '@/lib/activation-store';
+import { useNarrativeWorlds } from '@/api/queries';
+import { queryKeys } from '@/lib/nexus/query-keys';
+import { appsForEntrance, isAppLocked, type AppDef, type AppId } from '@/lib/app-registry';
+import { unlock, useActivation } from '@/lib/activation-store';
 import { useActiveCreatorId } from '@/lib/active-creator-context';
 import { useEntrance } from '@/lib/entrance-context';
 import { useHotkey } from '@/lib/use-hotkey';
@@ -43,12 +46,45 @@ const MOBILE_NAV_KEYS = [
   { to: '/settings', key: 'settings' },
 ] as const;
 
+// Worlds share one workspace-scoped cache key. After a creator switch, only a
+// response fetched at/after the switch counts so the previous creator's cached
+// list never unlocks or opens Memory for the new creator.
+function useCreatorWorlds(enabled: boolean) {
+  const qc = useQueryClient();
+  const activeCreatorId = useActiveCreatorId();
+  const worldsQuery = useNarrativeWorlds({ enabled });
+  const creatorRef = useRef(activeCreatorId);
+  const switchAtRef = useRef(0);
+  if (creatorRef.current !== activeCreatorId) {
+    creatorRef.current = activeCreatorId;
+    switchAtRef.current = Date.now();
+  }
+  const worldsFresh = worldsQuery.dataUpdatedAt >= switchAtRef.current;
+
+  useEffect(() => {
+    if (switchAtRef.current > 0) {
+      void qc.invalidateQueries({ queryKey: queryKeys.memory.worlds() });
+    }
+  }, [activeCreatorId, qc]);
+
+  return { worldsQuery, worldsFresh };
+}
+
 export function AppShell() {
   const { t } = useTranslation('shell');
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { entrance } = useEntrance();
   const workShell = isWorkShellRoute(pathname);
+  const activeCreatorId = useActiveCreatorId();
+  const isCreator = entrance === 'content-creator';
+  const { worldsQuery, worldsFresh } = useCreatorWorlds(isCreator);
+  const hasWorlds = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
+
+  // R4: Memory unlocks once the active creator has at least one World.
+  useEffect(() => {
+    if (isCreator && activeCreatorId && hasWorlds) unlock(activeCreatorId, 'memory');
+  }, [isCreator, activeCreatorId, hasWorlds]);
 
   // ⌘K/Ctrl+K opens the command palette (V1.111 P0 T3 behaviour, unchanged).
   useHotkey('mod+k', () => openPalette());
@@ -127,25 +163,55 @@ export function AppShell() {
  * reason as toast and NEVER create the lazy factory — the route chunk stays
  * unrequested. Unlocked apps render through `React.lazy(app.load)`.
  */
+// Module-scoped lazy cache keyed by load fn: a stable component identity per
+// loader keeps React Router's transition from suspending forever on a freshly
+// created lazy type, while a replaced loader (HMR/tests) or rejected import is
+// not pinned to a stale entry.
+const lazyByLoad = new WeakMap<AppDef['load'], LazyExoticComponent<ComponentType>>();
+function getLazyAppComponent(app: AppDef) {
+  const load = app.load;
+  let component = lazyByLoad.get(load);
+  if (!component) {
+    component = lazy(() =>
+      load().catch((error: unknown) => {
+        lazyByLoad.delete(load);
+        throw error;
+      }),
+    );
+    lazyByLoad.set(load, component);
+  }
+  return component;
+}
+
 export function AppModuleRoute({ appId }: { appId: AppId }) {
   const { entrance } = useEntrance();
   const activeCreatorId = useActiveCreatorId();
   const { isUnlocked } = useActivation(activeCreatorId);
   const { toast } = useToast();
   const app = appsForEntrance(entrance).find((a) => a.id === appId) ?? null;
-  const locked = app !== null && isAppLocked(app, isUnlocked);
+  const worldGated = app?.lockedUntil === 'world-exists';
+  const { worldsQuery, worldsFresh } = useCreatorWorlds(worldGated);
+  const worldsPending = worldGated && (worldsQuery.isPending || (!worldsFresh && !worldsQuery.isError));
+  const worldsNonEmpty = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
+  const locked =
+    app !== null &&
+    !worldsPending &&
+    (worldGated ? !worldsNonEmpty : isAppLocked(app, isUnlocked));
+
+  useEffect(() => {
+    if (app && worldGated && activeCreatorId && worldsNonEmpty) unlock(activeCreatorId, app.id);
+  }, [app, worldGated, activeCreatorId, worldsNonEmpty]);
 
   // Created only for unlocked apps: a locked app's `load` is never referenced.
-  const LazyComponent = useMemo(
-    () => (app !== null && !locked ? lazy(app.load) : null),
-    [app, locked],
-  );
+  const LazyComponent = app !== null && !locked ? getLazyAppComponent(app) : null;
 
   useEffect(() => {
     if (locked && app?.lockReason) {
       toast({ title: i18n.t(app.lockReason, { ns: 'shell' }), variant: 'info' });
     }
   }, [locked, app, toast]);
+
+  if (worldsPending) return <LoadingState />;
 
   if (app === null || LazyComponent === null) {
     // Locked (or unknown) app: bounce to the first unlocked app of this

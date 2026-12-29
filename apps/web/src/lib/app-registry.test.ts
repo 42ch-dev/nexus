@@ -49,12 +49,12 @@ describe('appsForEntrance', () => {
     expect(i18n.t(RAIL_LOCK_REASON.memory, { ns: 'shell' })).toBe('世界开始运转后解锁「记忆」');
   });
 
-  it('locks 作品 via brief-saved only; 会话/记忆 have no unlock member (D17)', () => {
+  it('locks 作品 via brief-saved and 记忆 via world-exists; 会话 has no unlock member (D17/R4)', () => {
     const apps = appsForEntrance('content-creator');
     const byId = Object.fromEntries(apps.map((a) => [a.id, a]));
     expect(byId.work.lockedUntil).toBe('brief-saved');
+    expect(byId.memory?.lockedUntil).toBe('world-exists');
     expect(byId.session?.lockedUntil).toBeUndefined();
-    expect(byId.memory?.lockedUntil).toBeUndefined();
     expect(byId.world.lockReason).toBeUndefined();
   });
 
@@ -71,6 +71,12 @@ describe('isAppLocked', () => {
     const work = appsForEntrance('content-creator').find((a) => a.id === 'work')!;
     expect(isAppLocked(work, lockedAll)).toBe(true);
     expect(isAppLocked(work, unlockedAll)).toBe(false);
+  });
+
+  it('world-exists apps (memory) follow the activation store', () => {
+    const memory = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    expect(isAppLocked(memory, lockedAll)).toBe(true);
+    expect(isAppLocked(memory, unlockedAll)).toBe(false);
   });
 
   it('literal-copy apps stay locked even when the store says unlocked (D17)', () => {

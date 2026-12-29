@@ -6,9 +6,9 @@
  * factory must never be invoked, so its chunk is never requested. `label`
  * carries the `shell` i18n key rendered by the rail.
  *
- * `lockedUntil` exists only for 作品 (`brief-saved` → activation store);
- * 会话/记忆 carry a `rail.lockReason.*` `shell`-namespace i18n key with NO
- * `lockedUntil` member and NO unlock path this iteration (compass D17/D26).
+ * `lockedUntil` maps 作品 (`brief-saved`) and 记忆 (`world-exists`) to the
+ * activation store; 会话 carries a `rail.lockReason.*` `shell`-namespace i18n
+ * key with NO `lockedUntil` member and NO unlock path (compass D17).
  */
 import type { ComponentType } from 'react';
 import {
@@ -44,8 +44,8 @@ export interface AppDef {
   route: string;
   /** Route-level chunk; invoked only when the app is unlocked and rendered. */
   load: () => Promise<{ default: ComponentType }>;
-  /** 作品 only — mapped to the activation store's `brief-saved` event (D26). */
-  lockedUntil?: 'brief-saved';
+  /** Unlock event persisted in the activation store; absent = literal lock. */
+  lockedUntil?: 'brief-saved' | 'world-exists';
   /** `shell` namespace i18n key for the locked reason. Absent = never locked. */
   lockReason?: string;
 }
@@ -93,6 +93,7 @@ const CREATOR_APPS: readonly AppDef[] = [
     icon: BrainCircuit,
     route: '/memory',
     load: () => import('@/pages/memory-page').then((m) => ({ default: m.MemoryPage })),
+    lockedUntil: 'world-exists',
     lockReason: RAIL_LOCK_REASON.memory,
   },
 ];
@@ -159,12 +160,12 @@ export function appsForEntrance(entrance: EntranceId): readonly AppDef[] {
 }
 
 /**
- * Locked-state resolution. `brief-saved` apps consult the activation store;
- * apps carrying a `RAIL_LOCK_REASON` i18n key without `lockedUntil` stay
- * locked with no unlock path (D17).
+ * Locked-state resolution. Apps with `lockedUntil` (`brief-saved`,
+ * `world-exists`) consult the activation store; apps carrying a
+ * `RAIL_LOCK_REASON` i18n key without `lockedUntil` stay locked (D17).
  */
 export function isAppLocked(app: AppDef, unlocked: (appId: AppId) => boolean): boolean {
   if (!app.lockReason) return false;
-  if (app.lockedUntil === 'brief-saved') return !unlocked(app.id);
+  if (app.lockedUntil) return !unlocked(app.id);
   return true;
 }

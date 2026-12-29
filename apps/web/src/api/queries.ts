@@ -1328,12 +1328,16 @@ export const SOUL_REFETCH_MS = 30_000;
  * `NarrativeWorldsListResponse` envelope and selects `.worlds`
  * (`NarrativeWorldState[]`) — the retired app-side `World[]` mock is gone.
  */
-export function useNarrativeWorlds(options?: { limit?: number }) {
+export function useNarrativeWorlds(options?: {
+  limit?: number;
+  enabled?: boolean;
+}) {
   const client = useNexusClient();
   const limit = options?.limit;
   return useQuery({
     queryKey: queryKeys.memory.worlds(),
     queryFn: (): Promise<NarrativeWorldsListResponse> => client.listNarrativeWorlds(),
+    enabled: options?.enabled,
     select: (data) => {
       const worlds = data.worlds;
       return limit != null ? worlds.slice(0, limit) : worlds;
