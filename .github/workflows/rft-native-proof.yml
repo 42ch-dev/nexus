@@ -5,7 +5,8 @@ name: RFT Native Package Proof
 # Architecture-contracts §9 pins are asserted per row and recorded per run:
 #   Node   22.22.0 (service floor) and 24.20.0 (test cohort)
 #   Rust   1.98.1
-#   macOS  Xcode 16.4, MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)
+#   macOS  self-hosted arm64 runner Xcode 27.3 (Build 27C47); hosted x64
+#          image Xcode 16.4; MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)
 #   Win    VS 2022 17.14 / MSVC v143 / Windows SDK 10.0.26100
 #   Linux  glibc 2.28 sysroot + GCC >= 10.1 (manylinux_2_28 image)
 #
@@ -87,11 +88,13 @@ on:
       - '.github/workflows/rft-native-proof.yml'
 
 concurrency:
-  # A retry run is dispatched onto the same ref, so it must not share the
-  # origin run's group: cancel-in-progress would cancel the very run that is
-  # dispatching it.
-  group: rft-native-proof-${{ github.ref }}${{ inputs.retry_of != '' && format('-retry-{0}', inputs.retry_of) || '' }}
-  cancel-in-progress: true
+  # Push-to-main keeps a per-ref group and cancels superseded runs. Manual
+  # dispatches (including the automatic retry, which targets the same ref as
+  # its origin) and schedule runs get a per-run group and never cancel each
+  # other: a retry cannot cancel the run that dispatched it, and two manual
+  # dispatches on one ref both run.
+  group: rft-native-proof-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read
@@ -150,10 +153,10 @@ jobs:
         run: |
           set -euo pipefail
           all='[
-            {"slug":"win32-x64-msvc","os":"windows-2022","label":"windows-2022","short":"win","target":"x86_64-pc-windows-msvc","matrix":true},
-            {"slug":"darwin-arm64","os":"macos-15","label":"macos-15","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
-            {"slug":"darwin-x64","os":"macos-15-intel","label":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
-            {"slug":"linux-x64-gnu","os":"ubuntu-24.04","label":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
+            {"slug":"win32-x64-msvc","runs_on":["windows-2022"],"label":"windows-2022","short":"win","target":"x86_64-pc-windows-msvc","matrix":true},
+            {"slug":"darwin-arm64","runs_on":["self-hosted","macOS","ARM64"],"label":"self-hosted,macOS,ARM64","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
+            {"slug":"darwin-x64","runs_on":["macos-15-intel"],"label":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
+            {"slug":"linux-x64-gnu","runs_on":["ubuntu-24.04"],"label":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
           ]'
           if [ -n "${ROWS_INPUT}" ]; then
             keep="$(printf '%s' "${ROWS_INPUT}" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))')"
@@ -181,7 +184,7 @@ jobs:
     needs: rft-matrix
     if: needs.rft-matrix.outputs.host_rows == 'true'
     name: ${{ matrix.slug }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -200,12 +203,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${EVIDENCE}"
+          self_hosted=false
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            self_hosted=true
+          fi
+          if [ "${self_hosted}" = "true" ]; then
+            note="self-hosted row: runner ${RUNNER_NAME:-unknown} (${RUNNER_ARCH:-unknown}) on ${RUNNER_LABEL} is the pinned machine identity; the pinned toolchain installer action is the immutable input; measured toolchain versions are recorded by inspect-binary.mjs"
+          else
+            note="hosted row: the pinned toolchain installer action plus the pinned runner label are the immutable inputs; measured toolchain versions are recorded by inspect-binary.mjs"
+          fi
           cat > "${EVIDENCE}/proof-build-inputs-${ROW_SLUG}.json" <<JSON
           {
             "schema": "rft-p3-t1-build-inputs/v1",
             "row": "${ROW_SLUG}",
             "source_sha": "${GITHUB_SHA}",
             "runner_label": "${RUNNER_LABEL}",
+            "runner_name": "${RUNNER_NAME:-}",
+            "runner_environment": "${RUNNER_ENVIRONMENT:-}",
+            "runner_arch": "${RUNNER_ARCH:-}",
+            "self_hosted": ${self_hosted},
             "rust": {
               "toolchain": "${RUST_TOOLCHAIN}",
               "target": "${RUST_TARGET}",
@@ -214,7 +230,7 @@ jobs:
             "node": { "floor": "${NODE_FLOOR}", "cohort": "${NODE_COHORT}" },
             "pnpm": "${PNPM_VERSION}",
             "container": null,
-            "note": "hosted row: the pinned toolchain installer action plus the pinned runner label are the immutable inputs; measured toolchain versions are recorded by inspect-binary.mjs"
+            "note": "${note}"
           }
           JSON
           cat "${EVIDENCE}/proof-build-inputs-${ROW_SLUG}.json"
@@ -228,19 +244,28 @@ jobs:
           # nexus-wasm-host, whose build.rs compiles the embedded modules.
           rust-targets: ${{ matrix.target }},wasm32-unknown-unknown
 
-      - name: Assert macOS toolchain contract (Xcode 16.4, deployment target 11.0)
+      - name: Assert macOS toolchain contract (per row — self-hosted Xcode 27.3 Build 27C47 / hosted Xcode 16.4 / deployment target 11.0)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          if [ -d /Applications/Xcode_16.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
-          fi
-          xcode_version="$(xcodebuild -version)"
-          printf '%s\n' "${xcode_version}"
-          if [[ "${xcode_version}" != *"Xcode 16.4"* ]]; then
-            echo "::error::expected Xcode 16.4 (architecture-contracts §9); runner image provides the version above"
-            exit 1
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            xcode_version="$(xcodebuild -version)"
+            printf '%s\n' "${xcode_version}"
+            if [[ "${xcode_version}" != *"Xcode 27.3"* || "${xcode_version}" != *"27C47"* ]]; then
+              echo "::error::expected Xcode 27.3 (Build 27C47) on the self-hosted arm64 runner (architecture-contracts §9); runner provides the version above"
+              exit 1
+            fi
+          else
+            if [ -d /Applications/Xcode_16.4.app ]; then
+              sudo xcode-select -s /Applications/Xcode_16.4.app
+            fi
+            xcode_version="$(xcodebuild -version)"
+            printf '%s\n' "${xcode_version}"
+            if [[ "${xcode_version}" != *"Xcode 16.4"* ]]; then
+              echo "::error::expected Xcode 16.4 on the hosted x64 image (architecture-contracts §9); runner image provides the version above"
+              exit 1
+            fi
           fi
           echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)"
@@ -345,12 +370,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${EVIDENCE}"
+          self_hosted=false
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            self_hosted=true
+          fi
           cat > "${EVIDENCE}/proof-build-inputs-linux-x64-gnu.json" <<JSON
           {
             "schema": "rft-p3-t1-build-inputs/v1",
             "row": "linux-x64-gnu",
             "source_sha": "${GITHUB_SHA}",
             "runner_label": "ubuntu-24.04",
+            "runner_name": "${RUNNER_NAME:-}",
+            "runner_environment": "${RUNNER_ENVIRONMENT:-}",
+            "runner_arch": "${RUNNER_ARCH:-}",
+            "self_hosted": ${self_hosted},
             "rust": {
               "toolchain": "${RUST_TOOLCHAIN}",
               "target": "${TARGET}",
