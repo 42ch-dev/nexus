@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 import { Worker } from 'node:worker_threads';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -211,6 +213,41 @@ describe('callback lifecycle', { concurrency: 1 }, () => {
     ]);
     await core.close();
     await assert.rejects(() => pending);
+  });
+
+  test('close releases promise root for never-settling promise', async () => {
+    let weak;
+    const { core } = openWithProviders({
+      call: () => {
+        const promise = new Promise(() => {});
+        weak = new WeakRef(promise);
+        return promise;
+      },
+      next: async () => JSON.stringify({ operation_id: 'x', events: [], has_more: false }),
+    });
+    const pending = core.providerCall(effectCallBuffer('hang-root'));
+    const rejection = pending.then(
+      () => null,
+      (error) => error,
+    );
+    for (let i = 0; i < 100 && weak === undefined; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(weak, 'provider callback must run');
+    await new Promise((r) => setTimeout(r, 50));
+    await core.close();
+    assert.ok(await rejection, 'pending provider call must reject on close');
+    if (typeof globalThis.gc !== 'function') {
+      v8.setFlagsFromString('--expose_gc');
+      globalThis.gc = vm.runInNewContext('gc');
+    }
+    for (let i = 0; i < 50; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      globalThis.gc();
+      await new Promise((r) => setTimeout(r, 0));
+      if (weak.deref() === undefined) break;
+    }
+    assert.equal(weak.deref(), undefined, 'never-settling promise root must be released on close');
   });
 
   test('host start failure after a successful core open leaves no owner', async () => {
