@@ -8,7 +8,8 @@
  * a locked app redirects to the entrance land route (with the § Copy reason as
  * toast) BEFORE the lazy factory is created, so its chunk is never requested.
  */
-import { Suspense, lazy, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
+import { Suspense, lazy, useEffect, useRef, type ComponentType, type LazyExoticComponent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 
@@ -23,6 +24,7 @@ import { Topnav } from '@/components/shell/topnav';
 import { AppRail } from '@/components/shell/app-rail';
 import { LoadingState } from '@/components/ui/states';
 import { useNarrativeWorlds } from '@/api/queries';
+import { queryKeys } from '@/lib/nexus/query-keys';
 import { appsForEntrance, isAppLocked, type AppDef, type AppId } from '@/lib/app-registry';
 import { unlock, useActivation } from '@/lib/activation-store';
 import { useActiveCreatorId } from '@/lib/active-creator-context';
@@ -44,6 +46,30 @@ const MOBILE_NAV_KEYS = [
   { to: '/settings', key: 'settings' },
 ] as const;
 
+// Worlds share one workspace-scoped cache key. After a creator switch, only a
+// response fetched at/after the switch counts so the previous creator's cached
+// list never unlocks or opens Memory for the new creator.
+function useCreatorWorlds(enabled: boolean) {
+  const qc = useQueryClient();
+  const activeCreatorId = useActiveCreatorId();
+  const worldsQuery = useNarrativeWorlds({ enabled });
+  const creatorRef = useRef(activeCreatorId);
+  const switchAtRef = useRef(0);
+  if (creatorRef.current !== activeCreatorId) {
+    creatorRef.current = activeCreatorId;
+    switchAtRef.current = Date.now();
+  }
+  const worldsFresh = worldsQuery.dataUpdatedAt >= switchAtRef.current;
+
+  useEffect(() => {
+    if (switchAtRef.current > 0) {
+      void qc.invalidateQueries({ queryKey: queryKeys.memory.worlds() });
+    }
+  }, [activeCreatorId, qc]);
+
+  return { worldsQuery, worldsFresh };
+}
+
 export function AppShell() {
   const { t } = useTranslation('shell');
   const { pathname } = useLocation();
@@ -52,8 +78,8 @@ export function AppShell() {
   const workShell = isWorkShellRoute(pathname);
   const activeCreatorId = useActiveCreatorId();
   const isCreator = entrance === 'content-creator';
-  const worldsQuery = useNarrativeWorlds({ enabled: isCreator, scopeKey: activeCreatorId });
-  const hasWorlds = (worldsQuery.data?.length ?? 0) > 0;
+  const { worldsQuery, worldsFresh } = useCreatorWorlds(isCreator);
+  const hasWorlds = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
 
   // R4: Memory unlocks once the active creator has at least one World.
   useEffect(() => {
@@ -164,9 +190,9 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
   const { toast } = useToast();
   const app = appsForEntrance(entrance).find((a) => a.id === appId) ?? null;
   const worldGated = app?.lockedUntil === 'world-exists';
-  const worldsQuery = useNarrativeWorlds({ enabled: worldGated, scopeKey: activeCreatorId });
-  const worldsPending = worldGated && worldsQuery.isPending;
-  const worldsNonEmpty = (worldsQuery.data?.length ?? 0) > 0;
+  const { worldsQuery, worldsFresh } = useCreatorWorlds(worldGated);
+  const worldsPending = worldGated && (worldsQuery.isPending || (!worldsFresh && !worldsQuery.isError));
+  const worldsNonEmpty = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
   const locked =
     app !== null &&
     !worldsPending &&

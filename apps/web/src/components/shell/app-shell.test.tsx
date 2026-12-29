@@ -15,6 +15,7 @@ import { Globe } from 'lucide-react';
 
 import { AppRail } from '@/components/shell/app-rail';
 import { AppModuleRoute, AppShell } from '@/components/shell/app-shell';
+import { useNarrativeWorlds } from '@/api/queries';
 import { SettingsModalProvider } from '@/components/layout/settings-modal-context';
 import { ThemeProvider } from '@/components/theme-provider';
 import { i18n } from '@/lib/i18n/config';
@@ -263,6 +264,46 @@ describe('AppShell', () => {
       expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
     );
     expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+  });
+
+  it('issues a single worlds GET when /memory mounts scoped and unscoped observers', async () => {
+    let worldsCalls = 0;
+    useHandlers(
+      http.get('/v1/daemon/creators', () =>
+        HttpResponse.json({
+          items: [{ creator_id: 'creator-a', display_name: 'Alice' }],
+          pagination: { limit: 20, has_more: false },
+        }),
+      ),
+      http.post('/v1/daemon/agent-host/scan', () => HttpResponse.json({ agents: [] })),
+      http.get('/v1/daemon/narrative/worlds', async () => {
+        worldsCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'World One' }] });
+      }),
+    );
+    function UnscopedWorldsObserver() {
+      useNarrativeWorlds();
+      return <div data-testid="unscoped-memory">memory</div>;
+    }
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    renderInApp(
+      <ThemeProvider>
+        <SettingsModalProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/memory" element={<UnscopedWorldsObserver />} />
+            </Route>
+          </Routes>
+        </SettingsModalProvider>
+      </ThemeProvider>,
+      { activeCreatorId: 'creator-a', client: new BrowserClient(), initialRouterEntries: ['/memory'] },
+    );
+    expect(await screen.findByTestId('unscoped-memory')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'),
+    );
+    expect(worldsCalls).toBe(1);
   });
 
   it('uses the replacement load function when an app loader is swapped', async () => {
