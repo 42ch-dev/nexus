@@ -81,6 +81,9 @@ fn root_promise_callback<'a>(
             let promise_obj = root.get_value(ctx.env)?;
             let returned = promise_obj.create_ref::<false>()?;
             let id = roots.next_id.fetch_add(1, Ordering::Relaxed);
+            // Register before attaching `.then` so a synchronously-settling
+            // thenable's cleanup can take and unref the root.
+            roots.insert(id, root);
             let cleanup_roots = roots.clone();
             let setup = (|| -> Result<()> {
                 let cleanup = ctx.env.create_function_from_closure::<(), (), _>(
@@ -99,10 +102,11 @@ fn root_promise_callback<'a>(
                 Ok(())
             })();
             if let Err(error) = setup {
-                let _ = root.unref(ctx.env);
+                if let Some(root) = roots.take(id) {
+                    let _ = root.unref(ctx.env);
+                }
                 return Err(error);
             }
-            roots.insert(id, root);
             Ok(returned)
         })?;
     // Re-type the wrapper through an object property so the TSFN converts its
@@ -284,7 +288,20 @@ impl JsProviderBridge {
                     http_status: Some(503),
                 });
             }
-            result = promise => result.map_err(map_callback_rejection)?,
+            result = promise => match result {
+                Ok(reply) => reply,
+                Err(error) => {
+                    if self.state.is_closing() || self.state.is_env_dead() {
+                        return Err(CoreError {
+                            code: CoreErrorCode::Closing,
+                            message: "closing".into(),
+                            details: Default::default(),
+                            http_status: Some(503),
+                        });
+                    }
+                    return Err(map_callback_rejection(error));
+                }
+            },
         };
 
         drop(permit);
