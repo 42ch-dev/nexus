@@ -1463,7 +1463,12 @@ enabled = true
 
     #[test]
     fn validate_workspace_path_rejects_traversal() {
-        let err = validate_workspace_path(Path::new("/tmp/../../etc/passwd")).unwrap_err();
+        let traversal = std::env::temp_dir()
+            .join("workspace")
+            .join("..")
+            .join("etc")
+            .join("passwd");
+        let err = validate_workspace_path(&traversal).unwrap_err();
         assert_eq!(err.category(), "policy_denied");
         assert!(err.to_string().contains("traversal"));
     }
@@ -1902,6 +1907,9 @@ enabled = true
 
     // -- agents-hub PATH discovery contract tests --------------------------
 
+    // Unix-only: the fixtures rely on executable-bit and canonical-path
+    // semantics; agents-hub is the SSOT for Windows PATHEXT discovery.
+    #[cfg(unix)]
     #[tokio::test]
     async fn discover_path_entries_uses_agents_hub_manifest_and_fixture_stub() {
         let tmp = tempfile::tempdir().expect("temp dir");
@@ -1979,6 +1987,9 @@ enabled = true
         );
     }
 
+    // Unix-only: the fixture relies on executable-bit and canonical-path
+    // semantics; agents-hub is the SSOT for Windows PATHEXT discovery.
+    #[cfg(unix)]
     #[tokio::test]
     async fn discover_path_entries_applies_extra_dirs_through_path_enrichment() {
         let tmp = tempfile::tempdir().expect("temp dir");
