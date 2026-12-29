@@ -748,6 +748,7 @@ pub(crate) async fn commit_work_bytes_batch(
                 })
                 .collect(),
             progress,
+            trusted_holder: None,
         })
         .await
 }

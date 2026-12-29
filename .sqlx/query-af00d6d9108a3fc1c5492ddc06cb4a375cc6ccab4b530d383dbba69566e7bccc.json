@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.schedule_id AS \"schedule_id!\", CAST(o.run_state_json AS TEXT) AS run_state_json FROM creator_schedules s JOIN orchestration_sessions o ON o.session_id = s.current_session_id WHERE s.creator_id = ? AND s.status = 'running' AND s.current_session_id IS NOT NULL ORDER BY s.updated_at DESC, s.schedule_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "schedule_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "creator_schedules",
+            "name": "schedule_id"
+          }
+        }
+      },
+      {
+        "name": "run_state_json",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "af00d6d9108a3fc1c5492ddc06cb4a375cc6ccab4b530d383dbba69566e7bccc"
+}

@@ -266,6 +266,7 @@ impl WorkspaceExecutor for InterruptedBatch {
             work_ref,
             mut artifacts,
             progress,
+            trusted_holder,
         } = batch;
         let first = artifacts.remove(0);
         self.inner
@@ -274,6 +275,7 @@ impl WorkspaceExecutor for InterruptedBatch {
                 work_ref,
                 artifacts: vec![first],
                 progress,
+                trusted_holder,
             })
             .await?;
         self.reached.notify_one();

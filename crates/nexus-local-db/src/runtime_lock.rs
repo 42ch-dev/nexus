@@ -33,6 +33,135 @@ pub fn schedule_holder(schedule_id: &str) -> String {
     format!("{SCHEDULE_HOLDER_PREFIX}{schedule_id}")
 }
 
+/// One running schedule run's `(schedule_id, run_state_json)` row.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct ScheduleRunRow {
+    schedule_id: String,
+    run_state_json: Option<String>,
+}
+
+/// Read `in_flight.host_session_id` from a stored `run_state_json`.
+fn in_flight_host_session_id(run_state_json: Option<&str>) -> Option<String> {
+    let state: serde_json::Value = serde_json::from_str(run_state_json?).ok()?;
+    state
+        .pointer("/in_flight/host_session_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
+/// Every running schedule run for `creator_id` that records an in-flight host
+/// session id, newest-updated first with `schedule_id` as a deterministic
+/// tie-break.
+async fn running_schedule_runs(
+    pool: &SqlitePool,
+    creator_id: &str,
+) -> Result<Vec<(String, String)>, LocalDbError> {
+    let rows = sqlx::query_as!(
+        ScheduleRunRow,
+        "SELECT s.schedule_id AS \"schedule_id!\", CAST(o.run_state_json AS TEXT) AS run_state_json FROM creator_schedules s JOIN orchestration_sessions o ON o.session_id = s.current_session_id WHERE s.creator_id = ? AND s.status = 'running' AND s.current_session_id IS NOT NULL ORDER BY s.updated_at DESC, s.schedule_id",
+        creator_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let host_session_id = in_flight_host_session_id(row.run_state_json.as_deref())?;
+            Some((row.schedule_id, host_session_id))
+        })
+        .collect())
+}
+
+/// Resolve the active running schedule run for `creator_id`.
+///
+/// Returns `(daemon:schedule:<schedule_id>, in_flight.host_session_id)` only
+/// when EXACTLY ONE running `creator_schedules` row for `creator_id` has a
+/// joined `orchestration_sessions` row recording an in-flight host session id
+/// in `run_state_json` — never the public
+/// `creator_schedules.current_session_id`. Zero such runs, or more than one
+/// (concurrent running schedules are ambiguous), yields `None`: the lookup
+/// fails closed and never picks a run by `updated_at`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn active_schedule_run(
+    pool: &SqlitePool,
+    creator_id: &str,
+) -> Result<Option<(String, String)>, LocalDbError> {
+    let runs = running_schedule_runs(pool, creator_id).await?;
+    Ok(match runs.as_slice() {
+        [(schedule_id, host_session_id)] => {
+            Some((schedule_holder(schedule_id), host_session_id.clone()))
+        }
+        _ => None,
+    })
+}
+
+/// Resolve the schedule-run holder bound to `session_id`.
+///
+/// `session_id` is the server-recorded in-flight host session id of a running
+/// schedule run, read from the joined `orchestration_sessions` row's
+/// `run_state_json` (`in_flight.host_session_id`) — never the public
+/// `creator_schedules.current_session_id`. Returns
+/// `Some(daemon:schedule:<schedule_id>)` only when a `creator_schedules` row
+/// for `creator_id` is `running` and its joined session's in-flight host
+/// session id equals `session_id`; a non-running schedule, any other session
+/// or another creator yields `None`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn schedule_holder_for_run(
+    pool: &SqlitePool,
+    creator_id: &str,
+    session_id: &str,
+) -> Result<Option<String>, LocalDbError> {
+    Ok(running_schedule_runs(pool, creator_id)
+        .await?
+        .into_iter()
+        .find_map(|(schedule_id, host_session_id)| {
+            (host_session_id == session_id).then(|| schedule_holder(&schedule_id))
+        }))
+}
+
+/// Resolve the schedule-run holder bound to the engine session id `session_id`.
+///
+/// `session_id` is the server-owned `creator_schedules.current_session_id` of a
+/// running schedule run, so it resolves between prompts when no prompt's
+/// `in_flight.host_session_id` is recorded. Returns
+/// `Some((daemon:schedule:<schedule_id>, in_flight.host_session_id))` when the
+/// running schedule for `creator_id` owns `session_id`; the host session id is
+/// read from the joined `orchestration_sessions.run_state_json` when present
+/// and is `None` between prompts. An unknown session, a non-running schedule,
+/// another creator, a missing `current_session_id` or more than one running
+/// schedule claiming the same session (ambiguous ownership) yields `None`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn schedule_run_for_session(
+    pool: &SqlitePool,
+    creator_id: &str,
+    session_id: &str,
+) -> Result<Option<(String, Option<String>)>, LocalDbError> {
+    let rows = sqlx::query_as!(
+        ScheduleRunRow,
+        "SELECT s.schedule_id AS \"schedule_id!\", CAST(o.run_state_json AS TEXT) AS run_state_json FROM creator_schedules s JOIN orchestration_sessions o ON o.session_id = s.current_session_id WHERE s.creator_id = ? AND s.status = 'running' AND s.current_session_id = ?",
+        creator_id,
+        session_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    let [row] = rows.as_slice() else {
+        return Ok(None);
+    };
+    let host_session_id = in_flight_host_session_id(row.run_state_json.as_deref());
+    Ok(Some((schedule_holder(&row.schedule_id), host_session_id)))
+}
+
 /// Read the Work's current runtime-lock holder, if any.
 ///
 /// # Errors
@@ -284,7 +413,7 @@ pub fn ttl_from_env() -> i64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::test_support::fresh_pool;
+    use crate::test_support::{fresh_engine_pool, fresh_pool};
     use crate::works;
 
     fn sample_work(work_id: &str) -> WorkRecord {
@@ -485,6 +614,413 @@ mod tests {
     fn test_schedule_holder_format() {
         let holder = schedule_holder("ACH20260611120000123");
         assert_eq!(holder, "daemon:schedule:ACH20260611120000123");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one fixture with four lookup scenarios
+    async fn schedule_holder_for_run_matches_in_flight_host_session() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_run_1', 'ctr_test', 'test', 1, 'running', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-sess-1\"}}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120000', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_run_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-1")
+                .await
+                .unwrap(),
+            Some(schedule_holder("SCH20260611120000")),
+            "the run's in-flight host session resolves its schedule holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_run_1")
+                .await
+                .unwrap(),
+            None,
+            "the public current_session_id yields no holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_other")
+                .await
+                .unwrap(),
+            None,
+            "a session that is not the schedule's run yields no holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_other", "host-sess-1")
+                .await
+                .unwrap(),
+            None,
+            "another creator cannot claim the schedule holder"
+        );
+
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_blob_1', 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+        )
+        .bind(br#"{"in_flight":{"host_session_id":"host-sess-blob"}}"#.to_vec())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120002', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_blob_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-blob")
+                .await
+                .unwrap(),
+            Some(schedule_holder("SCH20260611120002")),
+            "a BLOB-stored run_state_json resolves its schedule holder"
+        );
+
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_done_1', 'ctr_test', 'test', 1, 'completed', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-sess-done\"}}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120001', 'ctr_test', 'test', 1, 'completed', 'serial', 0, \
+                     'sess_done_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-done")
+                .await
+                .unwrap(),
+            None,
+            "a non-running schedule yields no holder"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_run_for_session_resolves_by_engine_session_id() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        for (session_id, run_state, status) in [
+            (
+                "sess_engine_1",
+                "{\"in_flight\":{\"host_session_id\":\"host-sess-1\"}}",
+                "running",
+            ),
+            ("sess_between_prompts", "{}", "running"),
+            ("sess_null_state", "", "running"),
+            (
+                "sess_completed",
+                "{\"in_flight\":{\"host_session_id\":\"host-sess-done\"}}",
+                "completed",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO orchestration_sessions \
+                 (session_id, creator_id, preset_id, preset_version, status, context_json, \
+                  run_state_json, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+            )
+            .bind(session_id)
+            .bind((!run_state.is_empty()).then(|| run_state.to_string()))
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO creator_schedules \
+                 (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+                  current_core_context_version, current_session_id, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, ?, 'serial', 0, ?, ?, ?)",
+            )
+            .bind(format!("SCH_{session_id}"))
+            .bind(status)
+            .bind(session_id)
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_engine_1")
+                .await
+                .unwrap(),
+            Some((
+                schedule_holder("SCH_sess_engine_1"),
+                Some("host-sess-1".to_string())
+            )),
+            "the running schedule's current_session_id resolves holder and in-flight host session"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_between_prompts")
+                .await
+                .unwrap(),
+            Some((schedule_holder("SCH_sess_between_prompts"), None)),
+            "a running schedule with in_flight absent still resolves its holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_null_state")
+                .await
+                .unwrap(),
+            Some((schedule_holder("SCH_sess_null_state"), None)),
+            "a running schedule with NULL run_state_json still resolves its holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_completed")
+                .await
+                .unwrap(),
+            None,
+            "a non-running schedule yields no holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_other", "sess_engine_1")
+                .await
+                .unwrap(),
+            None,
+            "another creator cannot claim the schedule holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_unknown")
+                .await
+                .unwrap(),
+            None,
+            "an unknown session yields no holder"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_run_for_session_fails_closed_on_ambiguous_running_schedules() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_shared', 'ctr_test', 'test', 1, 'running', '{}', \
+              '{\"in_flight\":{\"host_session_id\":\"host-sess-shared\"}}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for schedule_id in ["SCH_A", "SCH_B"] {
+            sqlx::query(
+                "INSERT INTO creator_schedules \
+                 (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+                  current_core_context_version, current_session_id, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', 'serial', 0, 'sess_shared', ?, ?)",
+            )
+            .bind(schedule_id)
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_shared")
+                .await
+                .unwrap(),
+            None,
+            "two running schedules sharing current_session_id are ambiguous; fail closed"
+        );
+        sqlx::query(
+            "UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = 'SCH_B'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_shared")
+                .await
+                .unwrap(),
+            Some((
+                schedule_holder("SCH_A"),
+                Some("host-sess-shared".to_string())
+            )),
+            "one remaining running schedule resolves unambiguously"
+        );
+    }
+
+    #[tokio::test]
+    async fn active_schedule_run_returns_the_running_run_with_an_in_flight_host_session() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_active', 'ctr_test', 'test', 1, 'running', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-active\"}}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH_ACTIVE', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_active', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A newer running schedule without an in-flight host session is not a
+        // dispatchable schedule run, so it must be skipped rather than shadow
+        // the run that has one.
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_no_flight', 'ctr_test', 'test', 1, 'running', '{}', '{}', ?, ?)",
+        )
+        .bind(now + 1)
+        .bind(now + 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH_NO_FLIGHT', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_no_flight', ?, ?)",
+        )
+        .bind(now + 1)
+        .bind(now + 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            Some((schedule_holder("SCH_ACTIVE"), "host-active".to_string())),
+            "the active running schedule run yields its holder and in-flight host session id"
+        );
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_other").await.unwrap(),
+            None,
+            "another creator has no active schedule run"
+        );
+
+        sqlx::query(
+            "UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = 'SCH_ACTIVE'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            None,
+            "a non-running schedule yields no active run"
+        );
+    }
+
+    #[tokio::test]
+    async fn active_schedule_run_fails_closed_on_ambiguous_running_schedules() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        for (session_id, host_session_id, schedule_id, updated_at) in [
+            ("sess_run_a", "host-sess-a", "SCH_A", now),
+            ("sess_run_b", "host-sess-b", "SCH_B", now + 1),
+        ] {
+            sqlx::query(
+                "INSERT INTO orchestration_sessions \
+                 (session_id, creator_id, preset_id, preset_version, status, context_json, \
+                  run_state_json, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+            )
+            .bind(session_id)
+            .bind(format!(
+                "{{\"in_flight\":{{\"host_session_id\":\"{host_session_id}\"}}}}"
+            ))
+            .bind(updated_at)
+            .bind(updated_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO creator_schedules \
+                 (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+                  current_core_context_version, current_session_id, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', 'serial', 0, ?, ?, ?)",
+            )
+            .bind(schedule_id)
+            .bind(session_id)
+            .bind(updated_at)
+            .bind(updated_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            None,
+            "two running schedules with in-flight host sessions are ambiguous; fail closed"
+        );
+        sqlx::query(
+            "UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = 'SCH_B'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            Some((schedule_holder("SCH_A"), "host-sess-a".to_string())),
+            "one remaining running run resolves unambiguously"
+        );
     }
 
     /// Two contenders start their acquire together on one barrier.

@@ -1,0 +1,2 @@
+# fixture allowlist with a wrong count
+crates/nexus-core/src/site.rs	run	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches

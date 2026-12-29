@@ -1,0 +1,2 @@
+# fixture allowlist for the allowlist_ok fixture tree
+crates/nexus-core/src/site.rs	run	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches

@@ -1,0 +1,3 @@
+# fixture allowlist with a stale row
+crates/nexus-core/src/site.rs	run	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-core/src/gone.rs	run	1	snapshot batch 1: stale row fixture

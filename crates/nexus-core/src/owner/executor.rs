@@ -85,6 +85,7 @@ impl WorkArtifactPort for TestFilesystemPort {
         _work_ref: &str,
         _artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         _progress: &WorkArtifactBatchProgress,
+        _trusted_holder: Option<&str>,
     ) -> Result<usize, BatchCommitError> {
         Err(BatchCommitError {
             landed: 1,
@@ -235,22 +236,41 @@ impl WorkspaceCommitExecutor {
         work_ref: &str,
         artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
+        trusted_holder: Option<&str>,
     ) -> Result<usize, WorkArtifactBatchError> {
         match &self.work_artifact {
             WorkArtifactBinding::Filesystem(nexus_home) => {
                 let pool = self.session_manager.pool();
                 FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
-                    .commit_batch(workspace_root, work_ref, artifacts, progress)
+                    .commit_batch(
+                        workspace_root,
+                        work_ref,
+                        artifacts,
+                        progress,
+                        trusted_holder,
+                    )
                     .await
                     .map_err(WorkArtifactBatchError::from)
             }
             WorkArtifactBinding::Recording(port) => port
-                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .commit_batch(
+                    workspace_root,
+                    work_ref,
+                    artifacts,
+                    progress,
+                    trusted_holder,
+                )
                 .await
                 .map_err(WorkArtifactBatchError::from),
             #[cfg(test)]
             WorkArtifactBinding::TestFilesystem(port) => port
-                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .commit_batch(
+                    workspace_root,
+                    work_ref,
+                    artifacts,
+                    progress,
+                    trusted_holder,
+                )
                 .await
                 .map_err(WorkArtifactBatchError::from),
             WorkArtifactBinding::Unbound => Err(WorkArtifactBatchError {
@@ -452,6 +472,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             work_ref: &input.work_ref,
             rel_child,
             content: input.content,
+            trusted_holder: None,
         })
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
@@ -483,6 +504,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             work_ref: &input.work_ref,
             rel_child,
             content: input.content,
+            trusted_holder: None,
         })
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
@@ -526,6 +548,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             work_ref,
             artifacts,
             progress,
+            trusted_holder,
         } = batch;
         let requested_root =
             requested_workspace_root(&self.canonical_workspace_root, &workspace_root)
@@ -540,8 +563,14 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
                 OverwritePolicy::from_replace(artifact.replace),
             ));
         }
-        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged, &progress)
-            .await
+        self.commit_batch_into_selected_port(
+            &requested_root,
+            &work_ref,
+            staged,
+            &progress,
+            trusted_holder.as_deref(),
+        )
+        .await
     }
 }
 
@@ -717,6 +746,7 @@ mod tests {
                     replace: false,
                 }],
                 progress: WorkArtifactBatchProgress::new(),
+                trusted_holder: None,
             })
             .await
             .expect_err("the port refuses the publication");
@@ -878,6 +908,7 @@ mod tests {
                 workspace_root: workspace.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
                 progress: WorkArtifactBatchProgress::new(),
+                trusted_holder: None,
                 artifacts: vec![
                     WorkArtifactBatchEntry {
                         rel_child: "Body/chapter-01.md".to_string(),
@@ -959,6 +990,7 @@ mod tests {
                 workspace_root: unrelated.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
                 progress: WorkArtifactBatchProgress::new(),
+                trusted_holder: None,
                 artifacts: vec![entry.clone()],
             })
             .await
@@ -975,6 +1007,7 @@ mod tests {
                 workspace_root: workspace.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
                 progress: WorkArtifactBatchProgress::new(),
+                trusted_holder: None,
                 artifacts: vec![
                     entry,
                     WorkArtifactBatchEntry {
