@@ -4,7 +4,7 @@ use napi::bindgen_prelude::Error;
 use nexus_contracts::{CoreError, CoreErrorCode};
 use nexus_core::host::discovery::safe_provider_message;
 use nexus_core::host::types::HostError;
-use nexus_core::{CoreError as DomainError, MemoryProviderRefusal};
+use nexus_core::CoreError as DomainError;
 use serde_json::Value;
 
 /// Serialize a wire [`CoreError`] as the N-API rejection reason.
