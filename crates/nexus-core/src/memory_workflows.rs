@@ -30,6 +30,10 @@ use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryRecord, Knowledge
 use nexus_local_db::kb_store::{
     cas_update_key_block_fields, get_knowledge_entry_in_tx, CasKeyBlockFieldUpdate,
 };
+use nexus_local_db::memory_workflows_store::{
+    append_cognition_record_in_tx, get_absorb_decision_in_tx, has_unsettled_memory_journal_in_tx,
+    insert_absorb_decision_in_tx, memory_journal_is_pending_in_tx, AbsorbDecisionRecord,
+};
 use nexus_local_db::LocalDbError;
 use nexus_spoke_adapter::conversion::{knowledge_record_to_spoke, spoke_to_knowledge_record};
 use serde::Serialize;
@@ -408,25 +412,20 @@ impl NexusWorkflowBinding {
         let subject_id = request.subject_id.to_string();
         let requester = principal_id(principal).to_owned();
         let idempotency_key = request.idempotency_key.to_string();
-        let existing: Option<(String, String, String, String, String)> = sqlx::query_as(
-            "SELECT space_id, subject_id, requester_principal_id, idempotency_key, \
-             pending_candidate_ids_json FROM memory_absorb_decisions WHERE receipt_id = ?",
-        )
-        .bind(&receipt.receipt_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| {
-            internal(format!(
-                "absorb decision {} could not be read: {error}",
-                receipt.receipt_id
-            ))
-        })?;
-        if let Some((space, subject, stored_requester, key, ids)) = existing {
-            if space != space_id
-                || subject != subject_id
-                || stored_requester != requester
-                || key != idempotency_key
-                || ids != pending_json
+        let existing = get_absorb_decision_in_tx(tx, &receipt.receipt_id)
+            .await
+            .map_err(|error| {
+                internal(format!(
+                    "absorb decision {} could not be read: {error}",
+                    receipt.receipt_id
+                ))
+            })?;
+        if let Some(existing) = existing {
+            if existing.space_id != space_id
+                || existing.subject_id != subject_id
+                || existing.requester_principal_id != requester
+                || existing.idempotency_key != idempotency_key
+                || existing.pending_candidate_ids_json != pending_json
             {
                 return Err(internal(format!(
                     "capture receipt {} holds an inconsistent absorb decision",
@@ -434,22 +433,17 @@ impl NexusWorkflowBinding {
                 )));
             }
         } else {
-            let now = timestamp();
-            sqlx::query(
-                "INSERT INTO memory_absorb_decisions \
-                 (receipt_id, space_id, subject_id, requester_principal_id, \
-                  idempotency_key, pending_candidate_ids_json, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            insert_absorb_decision_in_tx(
+                tx,
+                &AbsorbDecisionRecord {
+                    receipt_id: receipt.receipt_id.clone(),
+                    space_id,
+                    subject_id,
+                    requester_principal_id: requester,
+                    idempotency_key,
+                    pending_candidate_ids_json: pending_json,
+                },
             )
-            .bind(&receipt.receipt_id)
-            .bind(&space_id)
-            .bind(&subject_id)
-            .bind(&requester)
-            .bind(&idempotency_key)
-            .bind(&pending_json)
-            .bind(&now)
-            .bind(&now)
-            .execute(&mut **tx)
             .await
             .map_err(|error| internal(format!("absorb decision could not be written: {error}")))?;
         }
@@ -691,21 +685,15 @@ impl NexusWorkflowBinding {
         publisher: &dyn EffectPublisher,
         intent: &StagedIntent,
     ) -> Result<bool, SpiError> {
-        let pending: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM memory_journal \
-             WHERE receipt_id = ? AND space_id = ? AND state = 'pending' LIMIT 1",
-        )
-        .bind(&intent.receipt_id)
-        .bind(&intent.space_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| {
-            internal(format!(
-                "staged intent {} could not be verified: {error}",
-                intent.receipt_id
-            ))
-        })?;
-        if pending.is_none() {
+        if !memory_journal_is_pending_in_tx(tx, &intent.receipt_id, &intent.space_id)
+            .await
+            .map_err(|error| {
+                internal(format!(
+                    "staged intent {} could not be verified: {error}",
+                    intent.receipt_id
+                ))
+            })?
+        {
             return Ok(false);
         }
         publisher
@@ -1043,75 +1031,16 @@ async fn persist_cognition_append(
                     "carrier {carrier_id} could not be updated: {other}"
                 )),
             })?;
-    let head: Option<i64> = sqlx::query_scalar(
-        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
-    )
-    .bind(collection)
-    .bind(carrier_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|error| {
-        internal(format!(
-            "carrier head {carrier_id} could not be read: {error}"
-        ))
-    })?;
-    let max_existing: Option<i64> = sqlx::query_scalar(
-        "SELECT MAX(append_seq) FROM cognition_records WHERE collection = ? AND entry_id = ?",
-    )
-    .bind(collection)
-    .bind(carrier_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|error| {
-        internal(format!(
-            "carrier records {carrier_id} could not be read: {error}"
-        ))
-    })?;
-    let append_seq = head
-        .unwrap_or(0)
-        .max(max_existing.unwrap_or(0))
-        .saturating_add(1);
-    let written = sqlx::query(
-        "INSERT INTO cognition_records \
-         (collection, entry_id, append_seq, record_id, payload, append_prior_shape) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(collection)
-    .bind(carrier_id)
-    .bind(append_seq)
-    .bind(record_id)
-    .bind(payload)
-    .bind(prior_shape)
-    .execute(&mut **tx)
-    .await;
-    match written {
-        Ok(_) => {}
-        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
-            return Err(SpiError::InvalidInput(format!(
-                "record_id {record_id} already exists in the carrier"
-            )))
-        }
-        Err(error) => {
-            return Err(internal(format!(
-                "cognition record could not be written: {error}"
-            )))
-        }
-    }
-    sqlx::query(
-        "INSERT INTO cognition_carrier_heads (collection, entry_id, head_seq) \
-         VALUES (?, ?, ?) \
-         ON CONFLICT(collection, entry_id) DO UPDATE SET head_seq = excluded.head_seq",
-    )
-    .bind(collection)
-    .bind(carrier_id)
-    .bind(append_seq)
-    .execute(&mut **tx)
-    .await
-    .map_err(|error| {
-        internal(format!(
-            "carrier head {carrier_id} could not be written: {error}"
-        ))
-    })?;
+    append_cognition_record_in_tx(tx, collection, carrier_id, record_id, payload, prior_shape)
+        .await
+        .map_err(|error| match error {
+            LocalDbError::ConstraintViolation { table, .. } if table == "cognition_records" => {
+                SpiError::InvalidInput(format!(
+                    "record_id {record_id} already exists in the carrier"
+                ))
+            }
+            other => internal(format!("cognition record could not be written: {other}")),
+        })?;
     Ok(revision)
 }
 
@@ -1448,34 +1377,23 @@ async fn withhold_if_unsettled(
     space_id: &str,
     subject_id: Option<&str>,
 ) -> Result<(), SpiError> {
-    let unsettled: Option<i64> = match subject_id {
-        Some(subject_id) => sqlx::query_scalar(
-            "SELECT 1 FROM memory_journal \
-             WHERE space_id = ? AND subject_id = ? AND state <> 'applied' LIMIT 1",
-        )
-        .bind(space_id)
-        .bind(subject_id)
-        .fetch_optional(&mut **tx)
+    let unsettled = has_unsettled_memory_journal_in_tx(tx, space_id, subject_id)
         .await
         .map_err(|error| {
-            internal(format!(
-                "memory journal withhold for subject {subject_id} could not be read: {error}"
+            internal(subject_id.map_or_else(
+                || {
+                    format!(
+                        "memory journal withhold for space {space_id} could not be read: {error}"
+                    )
+                },
+                |subject_id| {
+                    format!(
+                        "memory journal withhold for subject {subject_id} could not be read: {error}"
+                    )
+                },
             ))
-        })?,
-        None => sqlx::query_scalar(
-            "SELECT 1 FROM memory_journal \
-             WHERE space_id = ? AND state <> 'applied' LIMIT 1",
-        )
-        .bind(space_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| {
-            internal(format!(
-                "memory journal withhold for space {space_id} could not be read: {error}"
-            ))
-        })?,
-    };
-    if unsettled.is_some() {
+        })?;
+    if unsettled {
         return Err(subject_id.map_or_else(|| unreconciled_space(space_id), unreconciled));
     }
     Ok(())
@@ -1563,10 +1481,6 @@ fn principal_id(principal: &Principal) -> &str {
     principal.principal_id.as_str()
 }
 
-fn timestamp() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-}
-
 fn render<T: Serialize>(request: &T, operation: &str) -> Result<Value, SpiError> {
     serde_json::to_value(request).map_err(|error| {
         internal(format!(
@@ -1620,31 +1534,27 @@ async fn absorb_decision(
     idempotency_key: &str,
     capture_candidates: &[String],
 ) -> Result<Option<Vec<String>>, SpiError> {
-    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT space_id, subject_id, requester_principal_id, idempotency_key, \
-         pending_candidate_ids_json FROM memory_absorb_decisions WHERE receipt_id = ?",
-    )
-    .bind(receipt_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|error| {
-        internal(format!(
-            "absorb decision {receipt_id} could not be read: {error}"
-        ))
-    })?;
-    let Some((row_space, row_subject, row_requester, row_key, json)) = row else {
+    let Some(row) = get_absorb_decision_in_tx(tx, receipt_id)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "absorb decision {receipt_id} could not be read: {error}"
+            ))
+        })?
+    else {
         return Ok(None);
     };
-    let pending: Vec<String> = serde_json::from_str(&json).map_err(|error| {
-        internal(format!(
-            "absorb decision {receipt_id} is malformed: {error}"
-        ))
-    })?;
+    let pending: Vec<String> =
+        serde_json::from_str(&row.pending_candidate_ids_json).map_err(|error| {
+            internal(format!(
+                "absorb decision {receipt_id} is malformed: {error}"
+            ))
+        })?;
     let mut held = capture_candidates.iter();
-    if row_space != space_id
-        || row_subject != subject_id
-        || row_requester != requester
-        || row_key != idempotency_key
+    if row.space_id != space_id
+        || row.subject_id != subject_id
+        || row.requester_principal_id != requester
+        || row.idempotency_key != idempotency_key
         || pending.is_empty()
         || !pending
             .iter()

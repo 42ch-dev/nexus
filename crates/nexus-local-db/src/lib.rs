@@ -28,6 +28,7 @@ pub mod js_provider_journal;
 pub mod kb_extract_job;
 pub mod kb_relationships;
 pub mod kb_store;
+pub mod memory_workflows_store;
 pub mod mind_state_store;
 pub mod moment_directive;
 pub mod narrative_gateway;
