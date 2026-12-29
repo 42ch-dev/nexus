@@ -5,9 +5,11 @@
 # Only `crates/nexus-local-db` may hold SQL. This guard scans tracked and
 # untracked-not-ignored production Rust source under `crates/*/src/**/*.rs`
 # and `apps/*/src/**/*.rs` for `sqlx::query` and its variants (`query_as`,
-# `query_scalar`, `query_unchecked`, `!` macro and turbofish forms) plus
-# `use sqlx::query…` imports that could alias a call. Existing out-of-owner
-# sites are snapshotted in `tooling/sqlx-query-allowlist.tsv`:
+# `query_scalar`, `query_unchecked`, `!` macro and turbofish forms), single,
+# grouped or renamed `use sqlx::query…` imports, `use sqlx as <alias>` crate
+# aliases and `use sqlx::*` globs, including bare and alias-qualified calls.
+# Existing out-of-owner sites are snapshotted in
+# `tooling/sqlx-query-allowlist.tsv`:
 #   path<TAB>symbol<TAB>expected_count<TAB>disposition
 # The snapshot only shrinks; a new unmatched site, a stale row, a duplicate row
 # or a count mismatch fails. Never a module, line-number or comment waiver.
@@ -26,8 +28,10 @@
 #   bash tooling/check-sqlx-ownership.sh                    # scan the repo
 #   bash tooling/check-sqlx-ownership.sh <path|file.rs>     # scan a fixture
 #   bash tooling/check-sqlx-ownership.sh --print-allowlist  # snapshot maintenance only
-# Fixture targets resolve allowlist paths against the target directory, so a
-# fixture tree can mirror a crate path. In fixture mode the allowlist starts
+# Fixture targets resolve allowlist paths against the fixture root: a directory
+# argument uses itself, while a direct file or nested crate directory keeps the
+# `crates/<crate>/src/...` or `apps/<crate>/src/...` prefix so owner-crate and
+# allowlist keys match repository scans. In fixture mode the allowlist starts
 # empty unless SQLX_OWNERSHIP_ALLOWLIST is set. SQLX_OWNERSHIP_ALLOWLIST
 # overrides the allowlist path (the test harness scans a copied fixture file).
 #
@@ -57,6 +61,11 @@ SQLX_QUERY_RE = re.compile(r"(?<![A-Za-z0-9_])sqlx\s*::\s*query(?:_[a-z_]+)?\b")
 USE_SQLX_QUERY_RE = re.compile(
     r"(?<![A-Za-z0-9_])use\s+(?:::)?sqlx\s*::\s*query(?:_[a-z_]+)?\b"
 )
+USE_KEYWORD_RE = re.compile(r"(?<![A-Za-z0-9_])use\s+")
+QUERY_IMPORT_RE = re.compile(
+    r"^(query(?:_[a-z_]+)?)(?:\s+as\s+([A-Za-z_]\w*))?$"
+)
+IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 DEFAULT_DISPOSITION = (
     "snapshot batch 1: existing SQL outside the owner, migrates in later batches"
 )
@@ -406,26 +415,132 @@ def skip_space(text, k):
     return k
 
 
-def query_hit_lines(masked):
-    """0-based line index for every `sqlx::query*` call or import in masked code."""
+def call_site_at(text, end):
+    """True when the path ending at `end` is called as a function or macro."""
+    j = skip_space(text, end)
+    if j < len(text) and text[j] == "!":
+        j = skip_space(text, j + 1)
+    if text.startswith("::", j):
+        k = skip_space(text, j + 2)
+        if k < len(text) and text[k] == "<":
+            end = balanced_angle_end(text, k)
+            if end is None:
+                return True
+            j = skip_space(text, end)
+    return j < len(text) and text[j] == "("
+
+
+def is_definition_at(text, start):
+    """True when the identifier at `start` names an item, not a call."""
+    return bool(
+        re.search(
+            r"\b(?:fn|struct|enum|union|type|const|static|macro_rules!)\s*$",
+            text[:start],
+        )
+    )
+
+
+def compact_use(item):
+    """A `use` path with punctuation spacing normalized and runs collapsed."""
+    text = re.sub(r"\s+", " ", item.strip())
+    return re.sub(r"\s*([:{}*,])\s*", r"\1", text)
+
+
+def add_use_item(part, bare_names, crate_aliases, state):
+    if part == "*":
+        state["glob"] = True
+        return
+    m = re.match(r"^self(?:\s+as\s+([A-Za-z_]\w*))?$", part)
+    if m:
+        if m.group(1):
+            crate_aliases.add(m.group(1))
+        return
+    m = QUERY_IMPORT_RE.match(part)
+    if m:
+        bare_names.add(m.group(2) or m.group(1))
+        state["query_import"] = True
+
+
+def parse_sqlx_use(item, bare_names, crate_aliases, state):
+    """Collect query symbols, crate aliases and globs from a `use` path."""
+    path = compact_use(item).lstrip(":")
+    if path.startswith("sqlx "):
+        alias = path[5:].strip()
+        if alias.startswith("as ") and IDENT_RE.match(alias[3:].strip()):
+            crate_aliases.add(alias[3:].strip())
+        return
+    if not path.startswith("sqlx::"):
+        return
+    rest = path[6:]
+    if rest == "*":
+        state["glob"] = True
+    elif rest.startswith("{") and rest.endswith("}"):
+        for part in split_top_level(rest[1:-1]):
+            add_use_item(part.strip(), bare_names, crate_aliases, state)
+    else:
+        add_use_item(rest, bare_names, crate_aliases, state)
+
+
+def collect_sqlx_imports(text, skip):
+    """Bare query names, crate aliases, glob flag and import hit offsets."""
+    bare_names = set()
+    crate_aliases = set()
+    import_starts = []
+    glob_import = False
+    for m in USE_KEYWORD_RE.finditer(text):
+        if text.count("\n", 0, m.start()) in skip:
+            continue
+        semi = text.find(";", m.end())
+        if semi < 0:
+            break
+        state = {"glob": False, "query_import": False}
+        parse_sqlx_use(text[m.end():semi], bare_names, crate_aliases, state)
+        glob_import = glob_import or state["glob"]
+        if state["query_import"]:
+            import_starts.append(m.start())
+    return bare_names, crate_aliases, glob_import, import_starts
+
+
+def query_hit_lines(masked, skip=()):
+    """0-based line index for every sqlx query call or import in masked code."""
     text = "\n".join(masked)
-    hits = []
+    starts = []
     for m in SQLX_QUERY_RE.finditer(text):
-        j = skip_space(text, m.end())
-        if j < len(text) and text[j] == "!":
-            j = skip_space(text, j + 1)
-        if text.startswith("::", j):
-            k = skip_space(text, j + 2)
-            if k < len(text) and text[k] == "<":
-                end = balanced_angle_end(text, k)
-                if end is None:
-                    hits.append(text.count("\n", 0, m.start()))
-                    continue
-                j = skip_space(text, end)
-        if j < len(text) and text[j] == "(":
-            hits.append(text.count("\n", 0, m.start()))
+        if call_site_at(text, m.end()):
+            starts.append(m.start())
     for m in USE_SQLX_QUERY_RE.finditer(text):
-        hits.append(text.count("\n", 0, m.start()))
+        starts.append(m.start())
+    bare_names, crate_aliases, glob_import, import_starts = (
+        collect_sqlx_imports(text, skip)
+    )
+    starts.extend(import_starts)
+    for alias in crate_aliases:
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_:])"
+            + re.escape(alias)
+            + r"\s*::\s*query(?:_[a-z_]+)?\b"
+        )
+        for m in pattern.finditer(text):
+            if call_site_at(text, m.end()):
+                starts.append(m.start())
+    bare_patterns = []
+    if glob_import:
+        bare_patterns.append(r"query(?:_[a-z_]+)?")
+    bare_patterns.extend(re.escape(name) for name in sorted(bare_names))
+    if bare_patterns:
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_:.])(" + "|".join(bare_patterns) + r")\b"
+        )
+        for m in pattern.finditer(text):
+            if is_definition_at(text, m.start()):
+                continue
+            if call_site_at(text, m.end()):
+                starts.append(m.start())
+    hits = set()
+    for pos in starts:
+        line = text.count("\n", 0, pos)
+        if line not in skip:
+            hits.add(line)
     return sorted(hits)
 
 
@@ -615,7 +730,7 @@ def read_masked(path, base):
 
 def scan_file(rel, lines, masked, skip):
     hits = []
-    for idx in query_hit_lines(masked):
+    for idx in query_hit_lines(masked, skip):
         if idx in skip:
             continue
         symbol = enclosing_symbol(masked, idx)
@@ -660,17 +775,32 @@ def repo_targets():
     )
 
 
+def fixture_base(path, is_dir):
+    """Fixture base keeping the `crates/<crate>/src/...` or `apps/...` prefix."""
+    parts = os.path.normpath(path).split(os.sep)
+    for idx, part in enumerate(parts):
+        if (
+            part in ("crates", "apps")
+            and idx + 2 < len(parts)
+            and parts[idx + 2] == "src"
+            and (idx + 3 < len(parts) or is_dir)
+        ):
+            return os.sep.join(parts[:idx]) or "."
+    return path if is_dir else (os.path.dirname(path) or ".")
+
+
 def fixture_targets(args):
     targets = []
     for arg in args:
         path = arg if os.path.isabs(arg) else os.path.join(root, arg)
         if os.path.isdir(path):
+            base = fixture_base(path, True)
             for dirpath, _dirs, files in os.walk(path):
                 for f in sorted(files):
                     if f.endswith(".rs"):
-                        targets.append((os.path.join(dirpath, f), path))
+                        targets.append((os.path.join(dirpath, f), base))
         elif os.path.isfile(path):
-            targets.append((path, os.path.dirname(path) or "."))
+            targets.append((path, fixture_base(path, False)))
         else:
             fail(f"no such path: {arg}")
     if not targets:
@@ -781,9 +911,11 @@ def main(argv):
         print(
             f"\nSQL ownership guard FAILED: {violations} unmatched SQL site(s), "
             f"{len(errors)} allowlist/guard error(s). Move new SQL into "
-            "crates/nexus-local-db behind a typed function or port; the "
-            "allowlist only shrinks (--print-allowlist is for snapshot "
-            "maintenance only)."
+            "crates/nexus-local-db behind a typed function or port. Existing "
+            f"out-of-owner sites need an exact row in {allowlist_path}: "
+            "path<TAB>symbol<TAB>expected_count<TAB>disposition; the allowlist "
+            "only shrinks and --print-allowlist is for snapshot maintenance "
+            "only."
         )
     else:
         print(
