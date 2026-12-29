@@ -30,7 +30,10 @@
 //! - `section_path`: the full path to the updated file
 
 use super::novel_scaffold_sanitize::validate_work_ref;
-use super::work_commit::{commit_work_bytes, require_executor, resolve_works_dirs};
+use super::work_commit::{
+    commit_work_bytes_with_holder, require_executor, resolve_schedule_holder, resolve_works_dirs,
+    TrustedRunIdentity,
+};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use nexus_local_db::work_chapters::{frontmatter_region, FrontmatterRegion};
@@ -257,6 +260,7 @@ impl Capability for GameBibleSectionStatusUpdate {
     }
 
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: SectionStatusInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("game_bible.section_status.update input: {e}"))
         })?;
@@ -268,6 +272,7 @@ impl Capability for GameBibleSectionStatusUpdate {
             .as_deref()
             .map_or_else(|| self.works_root.clone(), PathBuf::from);
         let executor = require_executor(self.executor.as_ref())?;
+        let trusted_holder = resolve_schedule_holder(identity, executor).await;
         let (workspace_root, resolved_works) = resolve_works_dirs(executor, &works_root)?;
 
         let work_dir = resolved_works.join(&work_ref);
@@ -324,12 +329,13 @@ impl Capability for GameBibleSectionStatusUpdate {
                 ))
             })?;
         let executor = require_executor(self.executor.as_ref())?;
-        commit_work_bytes(
+        commit_work_bytes_with_holder(
             executor,
             &workspace_root,
             &work_ref,
             rel_child,
             &updated_content,
+            trusted_holder.as_deref(),
         )
         .await?;
 

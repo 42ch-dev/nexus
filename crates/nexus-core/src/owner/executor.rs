@@ -399,6 +399,29 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         matches!(self.work_artifact, WorkArtifactBinding::Recording(_))
     }
 
+    async fn trusted_schedule_holder(&self, creator_id: &str, session_id: &str) -> Option<String> {
+        if creator_id.trim().is_empty() || session_id.trim().is_empty() {
+            return None;
+        }
+        let pool = self.session_manager.pool();
+        match nexus_local_db::runtime_lock::schedule_run_for_session(
+            pool.as_ref(),
+            creator_id,
+            session_id,
+        )
+        .await
+        {
+            Ok(resolved) => resolved.map(|(holder, _host_session_id)| holder),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "schedule holder lookup for capability dispatch failed"
+                );
+                None
+            }
+        }
+    }
+
     async fn open(
         &self,
         input: WorkspaceOpenInput,
@@ -1426,6 +1449,193 @@ mod tests {
         nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
             .await
             .expect("release the cancelled batch's lock");
+    }
+
+    /// Seed one running schedule run whose engine session id is `session_id`.
+    async fn seed_running_schedule(
+        pool: &sqlx::SqlitePool,
+        schedule_id: &str,
+        creator_id: &str,
+        session_id: &str,
+    ) {
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES (?, ?, 'novel-project-init', 1, 'running', '{}', '{}', ?, ?)",
+        )
+        .bind(session_id)
+        .bind(creator_id)
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("session row");
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES (?, ?, 'novel-project-init', 1, 'running', 'serial', 0, ?, ?, ?)",
+        )
+        .bind(schedule_id)
+        .bind(creator_id)
+        .bind(session_id)
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("schedule row");
+    }
+
+    #[tokio::test]
+    async fn trusted_schedule_holder_resolves_only_a_running_schedule_session() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        seed_running_schedule(&pool, "SCH_LOOKUP", CREATOR, "novel-project-init:run").await;
+        let holder = nexus_local_db::runtime_lock::schedule_holder("SCH_LOOKUP");
+
+        assert_eq!(
+            executor
+                .trusted_schedule_holder(CREATOR, "novel-project-init:run")
+                .await,
+            Some(holder),
+            "the running schedule session resolves its recorded holder"
+        );
+        assert_eq!(
+            executor
+                .trusted_schedule_holder(CREATOR, "novel-project-init:other")
+                .await,
+            None,
+            "an unrelated session resolves no holder"
+        );
+        assert_eq!(
+            executor
+                .trusted_schedule_holder("ctr_other", "novel-project-init:run")
+                .await,
+            None,
+            "another creator resolves no holder"
+        );
+        assert_eq!(
+            executor.trusted_schedule_holder("", "").await,
+            None,
+            "an empty identity resolves no holder"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_schedule_capability_run_commits_under_its_recorded_holder() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let schedule_id = "SCH_CAP_OWNER";
+        let session_id = "essay-init:sess_owner";
+        seed_running_schedule(&pool, schedule_id, CREATOR, session_id).await;
+        let holder = nexus_local_db::runtime_lock::schedule_holder(schedule_id);
+        nexus_local_db::acquire_runtime_lock(
+            &pool,
+            CREATOR,
+            WORK_ID,
+            &holder,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+        record_lock_transitions(&pool).await;
+
+        let essay = nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+            .with_workspace_executor(Some(executor));
+        essay
+            .run(serde_json::json!({
+                "creator_id": CREATOR,
+                "work_id": WORK_ID,
+                "work_ref": WORK_REF,
+                "title": "Schedule Essay",
+                "_creator_id": CREATOR,
+                "_session_id": session_id,
+            }))
+            .await
+            .expect("the schedule run's scaffold commits under its recorded holder");
+
+        assert!(
+            workspace
+                .path()
+                .join("Works")
+                .join(WORK_REF)
+                .join("README.md")
+                .is_file(),
+            "the scaffold artifact landed"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read")
+                .as_deref(),
+            Some(holder.as_str()),
+            "the owning schedule holder is preserved"
+        );
+        assert!(
+            lock_transitions(&pool).await.is_empty(),
+            "the schedule run writes under its recorded holder without a transition"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_capability_run_is_refused_by_the_recorded_schedule_holder() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let schedule_id = "SCH_CAP_OTHER";
+        seed_running_schedule(&pool, schedule_id, CREATOR, "essay-init:sess_owner").await;
+        let holder = nexus_local_db::runtime_lock::schedule_holder(schedule_id);
+        nexus_local_db::acquire_runtime_lock(
+            &pool,
+            CREATOR,
+            WORK_ID,
+            &holder,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+
+        let essay = nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+            .with_workspace_executor(Some(executor));
+        let error = essay
+            .run(serde_json::json!({
+                "creator_id": CREATOR,
+                "work_id": WORK_ID,
+                "work_ref": WORK_REF,
+                "title": "Unrelated Essay",
+                "_creator_id": CREATOR,
+                "_session_id": "essay-init:sess_unrelated",
+            }))
+            .await
+            .expect_err("an unrelated caller is refused by the recorded schedule holder");
+
+        assert!(
+            matches!(&error, CapabilityError::Forbidden(message) if message.contains("work_locked")),
+            "expected the work_locked refusal, got: {error}"
+        );
+        assert!(
+            !workspace
+                .path()
+                .join("Works")
+                .join(WORK_REF)
+                .join("README.md")
+                .exists(),
+            "the refused scaffold lands no artifact"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read")
+                .as_deref(),
+            Some(holder.as_str()),
+            "the recorded holder is untouched"
+        );
     }
 
     /// The production shape: a home carrying the CLI selection, an engine pool

@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use nexus_contracts::local::orchestration::WorkArtifactCommitInput;
+use serde_json::Value;
 use sqlx::SqlitePool;
 use tracing::info;
 
@@ -28,6 +29,43 @@ pub fn require_executor(
     executor
         .map(std::sync::Arc::as_ref)
         .ok_or(CapabilityError::WorkerUnavailable)
+}
+
+/// The orchestration context-injected identity of one capability invocation.
+///
+/// `_creator_id` and `_session_id` are injected by the preset state task from
+/// the engine context after stripping any preset-supplied values, so they are
+/// server-owned run identity rather than caller input.
+pub(crate) struct TrustedRunIdentity {
+    creator_id: String,
+    session_id: String,
+}
+
+impl TrustedRunIdentity {
+    /// Read the context-injected identity from a capability input, if present.
+    pub(crate) fn from_input(input: &Value) -> Option<Self> {
+        let creator_id = input.get("_creator_id")?.as_str()?;
+        let session_id = input.get("_session_id")?.as_str()?;
+        if creator_id.trim().is_empty() || session_id.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            creator_id: creator_id.to_string(),
+            session_id: session_id.to_string(),
+        })
+    }
+}
+
+/// Resolve the running schedule run's runtime-lock holder for one capability
+/// invocation, when the executor recognizes its trusted session identity.
+pub(crate) async fn resolve_schedule_holder(
+    identity: Option<TrustedRunIdentity>,
+    executor: &dyn WorkspaceExecutor,
+) -> Option<String> {
+    let identity = identity?;
+    executor
+        .trusted_schedule_holder(&identity.creator_id, &identity.session_id)
+        .await
 }
 
 /// The absolute `Works/` directory a scaffold run writes into, plus the
@@ -350,6 +388,42 @@ pub async fn commit_work_bytes(
         .map(|_| ())
 }
 
+/// Commit one Work artifact byte write under a trusted runtime-lock holder.
+///
+/// With a trusted holder the single artifact routes through the batch seam so
+/// the holder reaches [`WorkArtifactBatchInput::trusted_holder`]; without one
+/// it keeps the single-write path.
+///
+/// # Errors
+/// Same as [`commit_work_bytes`].
+pub async fn commit_work_bytes_with_holder(
+    executor: &dyn WorkspaceExecutor,
+    workspace_root: &Path,
+    work_ref: &str,
+    rel_child: &Path,
+    content: &str,
+    trusted_holder: Option<&str>,
+) -> Result<(), CapabilityError> {
+    let Some(trusted_holder) = trusted_holder else {
+        return commit_work_bytes(executor, workspace_root, work_ref, rel_child, content).await;
+    };
+    executor
+        .commit_work_artifact_batch(WorkArtifactBatchInput {
+            workspace_root: workspace_root.to_string_lossy().into_owned(),
+            work_ref: work_ref.to_string(),
+            artifacts: vec![WorkArtifactBatchEntry {
+                rel_child: rel_child.to_string_lossy().into_owned(),
+                content: content.to_string(),
+                replace: true,
+            }],
+            progress: WorkArtifactBatchProgress::new(),
+            trusted_holder: Some(trusted_holder.to_string()),
+        })
+        .await
+        .map(|_| ())
+        .map_err(|failure| failure.error)
+}
+
 /// What one staged write needs undone once the batch reports it landed.
 enum PlannedUndo {
     /// The write creates the file; rollback removes it.
@@ -552,6 +626,7 @@ impl ScaffoldBatch {
         executor: &dyn WorkspaceExecutor,
         workspace_root: &Path,
         work_ref: &str,
+        trusted_holder: Option<&str>,
     ) -> Result<(), CapabilityError> {
         let staged = std::mem::take(&mut self.pending);
         let expected = staged.len();
@@ -564,8 +639,15 @@ impl ScaffoldBatch {
         // the returned count, only this receipt.
         self.progress = Some(progress.clone());
         self.armed = 0;
-        let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, artifacts, progress).await;
+        let outcome = commit_work_bytes_batch(
+            executor,
+            workspace_root,
+            work_ref,
+            artifacts,
+            progress,
+            trusted_holder,
+        )
+        .await;
         match outcome {
             Ok(landed) => {
                 self.progress = None;
@@ -734,6 +816,7 @@ pub(crate) async fn commit_work_bytes_batch(
     work_ref: &str,
     artifacts: Vec<(PathBuf, String, bool)>,
     progress: WorkArtifactBatchProgress,
+    trusted_holder: Option<&str>,
 ) -> Result<usize, WorkArtifactBatchError> {
     executor
         .commit_work_artifact_batch(WorkArtifactBatchInput {
@@ -748,7 +831,7 @@ pub(crate) async fn commit_work_bytes_batch(
                 })
                 .collect(),
             progress,
-            trusted_holder: None,
+            trusted_holder: trusted_holder.map(str::to_string),
         })
         .await
 }
@@ -1462,6 +1545,7 @@ mod tests {
                 (PathBuf::from("README.md"), "# Demo\n".to_string(), true),
             ],
             WorkArtifactBatchProgress::new(),
+            None,
         )
         .await
         .expect("the default batch falls back to per-file commits");
@@ -1547,6 +1631,7 @@ mod tests {
                 (PathBuf::from("AGENTS.md"), "# Two\n".to_string(), true),
             ],
             progress.clone(),
+            None,
         )
         .await
         .expect_err("the reported failure stops the default batch");
@@ -1572,6 +1657,7 @@ mod tests {
             "demo",
             Vec::new(),
             WorkArtifactBatchProgress::new(),
+            None,
         )
         .await
         .expect("an empty batch is a no-op");
@@ -1597,7 +1683,7 @@ mod tests {
         assert!(batch.created_files.is_empty(), "staging arms nothing");
 
         let err = batch
-            .flush(executor.as_ref(), workspace, "demo")
+            .flush(executor.as_ref(), workspace, "demo", None)
             .await
             .expect_err("the late-created target is refused");
         assert!(
@@ -1638,7 +1724,7 @@ mod tests {
             .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
             .expect("stage the overwrite");
         batch
-            .flush(executor.as_ref(), workspace, "demo")
+            .flush(executor.as_ref(), workspace, "demo", None)
             .await
             .expect("the overwrite lands");
 
@@ -1722,7 +1808,7 @@ mod tests {
             .expect("stage the second artifact");
 
         let error = batch
-            .flush(&executor, workspace, "demo")
+            .flush(&executor, workspace, "demo", None)
             .await
             .expect_err("a short ok must not publish an incomplete scaffold");
         match &error {
@@ -1792,7 +1878,7 @@ mod tests {
             .expect("stage");
 
         batch
-            .flush(&ZeroLanded, workspace, "demo")
+            .flush(&ZeroLanded, workspace, "demo", None)
             .await
             .expect("recording batches land zero by contract");
         assert_eq!(batch.created_files, [] as [std::path::PathBuf; 0]);
@@ -1881,7 +1967,7 @@ mod tests {
 
         let aborted = tokio::time::timeout(
             std::time::Duration::from_millis(100),
-            batch.flush(&executor, workspace, "demo"),
+            batch.flush(&executor, workspace, "demo", None),
         )
         .await;
         assert!(
@@ -1968,7 +2054,7 @@ mod tests {
 
             let refusal = tokio::time::timeout(
                 std::time::Duration::from_secs(1),
-                batch.flush(&executor, workspace, "demo"),
+                batch.flush(&executor, workspace, "demo", None),
             )
             .await
             .expect("the signal reaches the pool worker without a settlement slot")
@@ -2062,7 +2148,7 @@ mod tests {
 
             let refusal = tokio::time::timeout(
                 crate::PUBLICATION_SETTLEMENT_TIMEOUT + std::time::Duration::from_secs(1),
-                batch.flush(&executor, workspace, "demo"),
+                batch.flush(&executor, workspace, "demo", None),
             )
             .await
             .expect("the refusal returns inside the settlement bound")
@@ -2110,6 +2196,96 @@ mod tests {
             stored_identity(&pool).await.0.as_deref(),
             Some("concurrent-ref"),
             "restore must only match the ref this run claimed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_schedule_capability_input_propagates_its_recorded_holder() {
+        struct HolderProbe {
+            observed: std::sync::Mutex<Vec<Option<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for HolderProbe {
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn trusted_schedule_holder(
+                &self,
+                creator_id: &str,
+                session_id: &str,
+            ) -> Option<String> {
+                (creator_id == "ctr_run" && session_id == "novel-project-init:sess")
+                    .then(|| "daemon:schedule:SCH_CAP".to_string())
+            }
+
+            async fn commit_work_artifact_batch(
+                &self,
+                batch: WorkArtifactBatchInput,
+            ) -> Result<usize, WorkArtifactBatchError> {
+                self.observed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(batch.trusted_holder);
+                Ok(batch.artifacts.len())
+            }
+        }
+
+        let executor = HolderProbe {
+            observed: std::sync::Mutex::new(Vec::new()),
+        };
+        let input = json!({
+            "_creator_id": "ctr_run",
+            "_session_id": "novel-project-init:sess",
+        });
+        let holder = resolve_schedule_holder(TrustedRunIdentity::from_input(&input), &executor).await;
+        assert_eq!(holder.as_deref(), Some("daemon:schedule:SCH_CAP"));
+
+        let workspace = Path::new("/unused");
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the artifact");
+        batch
+            .flush(&executor, workspace, "demo", holder.as_deref())
+            .await
+            .expect("the schedule run flushes under its resolved holder");
+        assert_eq!(
+            executor
+                .observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+            vec![Some("daemon:schedule:SCH_CAP".to_string())],
+            "the resolved holder reaches the batch input"
+        );
+
+        let unrelated = json!({
+            "_creator_id": "ctr_run",
+            "_session_id": "novel-project-init:other",
+        });
+        assert_eq!(
+            resolve_schedule_holder(TrustedRunIdentity::from_input(&unrelated), &executor).await,
+            None,
+            "an unrelated session resolves no trusted holder"
+        );
+        assert_eq!(
+            resolve_schedule_holder(TrustedRunIdentity::from_input(&json!({})), &executor).await,
+            None,
+            "an input without context-injected identity resolves no trusted holder"
         );
     }
 }

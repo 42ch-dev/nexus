@@ -21,7 +21,10 @@
 //! durable atomic write).
 
 use super::novel_scaffold_sanitize::validate_work_ref;
-use super::work_commit::{commit_work_bytes, require_executor, resolve_works_dirs};
+use super::work_commit::{
+    commit_work_bytes_with_holder, require_executor, resolve_schedule_holder, resolve_works_dirs,
+    TrustedRunIdentity,
+};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use nexus_local_db::work_chapters::{frontmatter_region, FrontmatterRegion};
@@ -103,6 +106,7 @@ impl Capability for EssayDraftStatusFinalize {
     }
 
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: FinalizeDraftInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("essay.draft_status.finalize input: {e}"))
         })?;
@@ -118,6 +122,7 @@ impl Capability for EssayDraftStatusFinalize {
             .works_root
             .map_or_else(|| self.works_root.clone(), PathBuf::from);
         let executor = require_executor(self.executor.as_ref())?;
+        let trusted_holder = resolve_schedule_holder(identity, executor).await;
         let (workspace_root, works_dir) = resolve_works_dirs(executor, &works_root)?;
         let draft_path = works_dir.join(&work_ref).join("Drafts").join("draft.md");
 
@@ -129,12 +134,13 @@ impl Capability for EssayDraftStatusFinalize {
 
         let word_count = count_body_words(&updated_content);
 
-        commit_work_bytes(
+        commit_work_bytes_with_holder(
             executor,
             &workspace_root,
             &work_ref,
             Path::new("Drafts").join("draft.md").as_path(),
             &updated_content,
+            trusted_holder.as_deref(),
         )
         .await?;
 

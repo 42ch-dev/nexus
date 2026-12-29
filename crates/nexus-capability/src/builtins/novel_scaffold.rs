@@ -6,7 +6,8 @@
 
 use super::novel_scaffold_sanitize::{validate_total_chapters, validate_work_ref};
 use super::work_commit::{
-    claim_work_ref_with_recording, require_executor, resolve_works_dirs, ScaffoldBatch,
+    claim_work_ref_with_recording, require_executor, resolve_schedule_holder, resolve_works_dirs,
+    ScaffoldBatch, TrustedRunIdentity,
 };
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
@@ -262,6 +263,7 @@ impl Capability for NovelProjectScaffold {
     // Line count is inherent to the multi-step scaffold protocol.
     #[allow(clippy::too_many_lines)]
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: ScaffoldInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("novel.project_scaffold input: {e}"))
         })?;
@@ -388,6 +390,7 @@ impl Capability for NovelProjectScaffold {
 
         let executor = require_executor(self.executor.as_ref())?;
         let recording = executor.records_work_artifacts();
+        let trusted_holder = resolve_schedule_holder(identity, executor).await;
         let (workspace_root, works_dir) = resolve_works_dirs(executor, &self.works_root)?;
 
         let requested_ref = inp
@@ -540,7 +543,13 @@ impl Capability for NovelProjectScaffold {
 
         // One flush for the whole scaffold: the port resolves the Work and
         // takes its runtime lock once, before the works row is patched.
-        txn.flush(executor, &workspace_root, &inp.work_ref).await?;
+        txn.flush(
+            executor,
+            &workspace_root,
+            &inp.work_ref,
+            trusted_holder.as_deref(),
+        )
+        .await?;
 
         // A dry run registers no World and patches no works row, so it seeds
         // no chapter rows either: report zero rather than claim work it never
@@ -1277,7 +1286,7 @@ mod tests {
         let mut dry_txn = ScaffoldBatch::new(true);
         dry_txn.stage_file(tmp.path(), "dry-ref", Path::new("README.md"), "body");
         dry_txn
-            .flush(&dry, tmp.path(), "dry-ref")
+            .flush(&dry, tmp.path(), "dry-ref", None)
             .await
             .expect("a recording flush is not an error");
         assert!(
@@ -1302,7 +1311,7 @@ mod tests {
         );
 
         written_files
-            .flush(real.as_ref(), tmp.path(), "real-ref")
+            .flush(real.as_ref(), tmp.path(), "real-ref", None)
             .await
             .expect("a real flush lands through the port");
         assert_eq!(
