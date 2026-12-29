@@ -1,0 +1,591 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# check-sqlx-ownership.sh — SQL ownership guard (storage ownership D1–D3).
+#
+# Only `crates/nexus-local-db` may hold SQL. This guard scans tracked
+# production Rust source under `crates/*/src/**/*.rs` and `apps/*/src/**/*.rs`
+# for `sqlx::query` and its variants (`query_as`, `query_scalar`,
+# `query_unchecked`, `!` macro and turbofish forms). Every site outside the
+# owner crate needs an exact allowlist row in `tooling/sqlx-query-allowlist.tsv`:
+#   path<TAB>symbol<TAB>expected_count<TAB>disposition
+# A new unmatched site, a stale row, a duplicate row or a count mismatch fails.
+# Never a module, line-number or comment waiver.
+#
+# Classification: one lexer pass per file blanks comments and string/char/raw
+# string contents; test-gated `mod … { }`, macro bodies and statement-level
+# `{ … }` blocks (`#[cfg(test)]`, `#[cfg(all(…, test))]`) are excluded with the
+# rules of check-work-artifact-writes.sh, and an unclassifiable test-gated
+# opaque body (e.g. `include!(…)`) fails closed. `#[cfg(any(test, …))]`,
+# `#[cfg(not(test))]`, field annotations and out-of-line `mod tests;` stay
+# scanned.
+#
+# Usage (from repository root):
+#   bash tooling/check-sqlx-ownership.sh                    # scan the repo
+#   bash tooling/check-sqlx-ownership.sh <path|file.rs>     # scan a fixture
+#   bash tooling/check-sqlx-ownership.sh --print-allowlist  # emit snapshot rows
+# Fixture targets resolve allowlist paths against the target directory, so a
+# fixture tree can mirror a crate path. In fixture mode the allowlist starts
+# empty unless SQLX_OWNERSHIP_ALLOWLIST is set. SQLX_OWNERSHIP_ALLOWLIST
+# overrides the allowlist path (the test harness scans a copied fixture file).
+#
+# Exit codes: 0 — no unexempted SQL site; 1 — violation / bad input.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export ROOT
+cd "$ROOT"
+
+python3 - "$@" <<'PY'
+import os
+import re
+import subprocess
+import sys
+
+root = os.environ["ROOT"]
+allowlist_override = os.environ.get("SQLX_OWNERSHIP_ALLOWLIST") or ""
+allowlist_path = allowlist_override or os.path.join(
+    root, "tooling", "sqlx-query-allowlist.tsv"
+)
+
+SCAN_RE = re.compile(r"^(?:crates|apps)/[^/]+/src/.+\.rs$")
+OWNER_PREFIX = "crates/nexus-local-db/"
+QUERY_RE = re.compile(r"\bsqlx::query(?:_[a-z_]+)?!?\s*(?:::<[^>]*>)?\s*\(")
+DEFAULT_DISPOSITION = (
+    "snapshot batch 1: existing SQL outside the owner, migrates in later batches"
+)
+CFG_ATTR_RE = re.compile(r"^\s*#\[cfg\((.*)\)\]")
+RAW_STRING_RE = re.compile(r'b?r(#*)"')
+MOD_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*")
+MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*;")
+MACRO_BODY_RE = re.compile(r"^\s*(?:::)?(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*!\s*\{")
+ITEM_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?"
+    r"(?:const|static|fn|use|struct|enum|impl|trait|type|extern|macro_rules!)\b"
+)
+BLOCK_RE = re.compile(r"^\s*\{")
+OPAQUE_RE = re.compile(r"^\s*(?:::)?(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*!")
+FN_RE = re.compile(r"\bfn\s+([A-Za-z_]\w*)")
+ITEM_SYM_RE = re.compile(r"\b(?:const|static)\s+([A-Za-z_]\w*)")
+IMPL_FOR_RE = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+[^{]*?\bfor\s+([A-Za-z_]\w*)")
+IMPL_RE = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+([A-Za-z_]\w*)")
+
+errors = []
+
+
+def fail(msg):
+    errors.append(msg)
+
+
+def load_allowlist():
+    """(path, symbol) -> (expected_count, disposition, line_number)."""
+    rows = {}
+    if not os.path.isfile(allowlist_path):
+        fail(f"allowlist missing: {allowlist_path}")
+        return rows
+    with open(allowlist_path, encoding="utf-8") as fh:
+        for num, line in enumerate(fh, 1):
+            line = line.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) != 4 or not all(part.strip() for part in parts):
+                fail(
+                    f"{allowlist_path}:{num}: expected "
+                    "path<TAB>symbol<TAB>count<TAB>disposition"
+                )
+                continue
+            path, symbol, count_text, disposition = parts
+            try:
+                expected = int(count_text)
+            except ValueError:
+                fail(
+                    f"{allowlist_path}:{num}: expected_count is not an integer: "
+                    f"{count_text!r}"
+                )
+                continue
+            if expected < 0:
+                fail(
+                    f"{allowlist_path}:{num}: expected_count must be non-negative: "
+                    f"{count_text!r}"
+                )
+                continue
+            key = (path, symbol)
+            if key in rows:
+                fail(
+                    f"{allowlist_path}:{num}: duplicate allowlist row for "
+                    f"{path} {symbol}"
+                )
+                continue
+            rows[key] = (expected, disposition, num)
+    return rows
+
+
+def enclosing_symbol(masked, idx):
+    """Enclosing `Impl::name` (or bare `name`) for the 0-based hit line, from code."""
+    fn = item = impl = None
+    fn_locked = item_locked = impl_locked = False
+    for j in range(idx, -1, -1):
+        line = masked[j]
+        if fn is None and not fn_locked:
+            m = FN_RE.search(line)
+            if m:
+                fn = m.group(1)
+        if item is None and not item_locked:
+            m = ITEM_SYM_RE.search(line)
+            if m:
+                item = m.group(1)
+        if impl is None and not impl_locked:
+            m = IMPL_FOR_RE.search(line) or IMPL_RE.search(line)
+            if m:
+                impl = m.group(1)
+        if line.startswith("}"):
+            # Column-0 `}` closes a top-level item: any earlier item is a
+            # sibling, not an ancestor.
+            if fn is None:
+                fn_locked = True
+            if item is None:
+                item_locked = True
+            if impl is None:
+                impl_locked = True
+        if (fn or item) and impl:
+            break
+    name = fn or item
+    if impl and name:
+        return f"{impl}::{name}"
+    return name or impl or "<unknown>"
+
+
+def split_top_level(expr):
+    """Comma-separated non-empty items of `expr` at paren depth 0."""
+    parts, depth, buf = [], 0, []
+    for ch in expr:
+        if depth == 0 and ch == ",":
+            parts.append("".join(buf))
+            buf = []
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        buf.append(ch)
+    parts.append("".join(buf))
+    # A trailing comma (`any(test,)`) or a stray comma leaves an empty part.
+    return [part for part in parts if part.strip()]
+
+
+def requires_test(expr):
+    """True only when the predicate set holds *only* under test compilation.
+
+    `test` and a conjunct of `all(..)` require it; `any(..)` requires it only
+    when every disjunct does, so `any(test, feature = ..)` never counts.
+    """
+    parts = split_top_level(expr)
+    if len(parts) > 1:
+        # `cfg(a, b)` is not valid Rust; require test from every part.
+        return all(requires_test(part) for part in parts)
+    if not parts:
+        return False
+    m = re.match(r"\s*([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*(=.*)?$", parts[0])
+    if not m:
+        return False
+    name, inner, is_key = m.group(1), m.group(2), m.group(3)
+    if is_key is not None:
+        # `key = "value"` predicate (e.g. `feature = "test"`): never a gate.
+        return False
+    if inner is None:
+        return name == "test"
+    if name == "all":
+        return any(requires_test(item) for item in split_top_level(inner))
+    if name == "any":
+        disjuncts = split_top_level(inner)
+        # Empty `any()` never holds; otherwise every disjunct must require test.
+        return bool(disjuncts) and all(requires_test(item) for item in disjuncts)
+    return False
+
+
+def test_gate_match(line):
+    """The `#[cfg(..)]` match when the line compiles only under test, else None."""
+    m = CFG_ATTR_RE.match(line)
+    if not m or not requires_test(m.group(1)):
+        return None
+    return m
+
+
+def char_literal_end(text, k):
+    """Index just past a `'x'` / `'\\n'` char literal at `k`, else None.
+
+    A lifetime (`'a`, as in `<'a>`) is not a char literal and matches nothing.
+    """
+    after = k + 1
+    if after >= len(text):
+        return None
+    if text[after] == "\\":
+        end = text.find("'", after + 2)
+        return end + 1 if end >= 0 else None
+    if text[after] != "'" and after + 1 < len(text) and text[after + 1] == "'":
+        return after + 2
+    return None
+
+
+def literal_span(line, k):
+    """`(end, carry)` for a literal opening at `k`, else None.
+
+    `end` is just past the literal (or `len(line)` when it continues on the
+    next line); `carry` is the lexer state the next line starts in.
+    """
+    raw = RAW_STRING_RE.match(line, k)
+    if raw:
+        closing = '"' + raw.group(1)
+        end = line.find(closing, raw.end())
+        if end < 0:
+            return len(line), ("raw", raw.group(1))
+        return end + len(closing), None
+    if line.startswith('b"', k):
+        k += 1
+    if line[k] == '"':
+        j = k + 1
+        while j < len(line):
+            if line[j] == "\\":
+                j += 2
+                continue
+            if line[j] == '"':
+                return j + 1, None
+            j += 1
+        return len(line), "string"
+    if line[k] == "'":
+        end = char_literal_end(line, k)
+        if end is not None:
+            return end, None
+    return None
+
+
+def code_mask(lines):
+    """Per-line copies of `lines` with comments and literals blanked to spaces.
+
+    One lexical pass per file, so a brace count sees only code. Block comments,
+    plain strings and raw strings carry across lines; a lifetime stays code.
+    """
+    masked = []
+    mode = None
+    for line in lines:
+        out = list(line)
+        k = 0
+        while k < len(line):
+            if mode == "block":
+                if line.startswith("*/", k):
+                    out[k:k + 2] = [" "] * 2
+                    mode = None
+                    k += 2
+                    continue
+                out[k] = " "
+                k += 1
+                continue
+            if mode == "string":
+                if line[k] == "\\" and k + 1 < len(line):
+                    out[k:k + 2] = [" "] * 2
+                    k += 2
+                    continue
+                out[k] = " "
+                if line[k] == '"':
+                    mode = None
+                k += 1
+                continue
+            if mode is not None:  # ("raw", hashes)
+                closing = '"' + mode[1]
+                if line.startswith(closing, k):
+                    out[k:k + len(closing)] = [" "] * len(closing)
+                    mode = None
+                    k += len(closing)
+                    continue
+                out[k] = " "
+                k += 1
+                continue
+            if line.startswith("//", k):
+                out[k:] = [" "] * (len(line) - k)
+                break
+            if line.startswith("/*", k):
+                out[k:k + 2] = [" "] * 2
+                mode = "block"
+                k += 2
+                continue
+            span = literal_span(line, k)
+            if span is not None:
+                end, mode = span
+                end = min(end, len(line))
+                out[k:end] = [" "] * (end - k)
+                k = end
+                continue
+            k += 1
+        masked.append("".join(out))
+    return masked
+
+
+def body_open(masked, line, col):
+    """First code `{` at or after `masked[line][col]` as `(line, col)`."""
+    for idx in range(line, len(masked)):
+        brace = masked[idx].find("{", col if idx == line else 0)
+        if brace >= 0:
+            return idx, brace
+    return None, None
+
+
+def body_end(masked, open_line, open_col):
+    """Last line of the `{ … }` body opening at `masked[open_line][open_col]`."""
+    depth = 0
+    for idx in range(open_line, len(masked)):
+        text = masked[idx]
+        k = open_col if idx == open_line else 0
+        while k < len(text):
+            if text[k] == "{":
+                depth += 1
+            elif text[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    return idx
+            k += 1
+    return None
+
+
+def test_module_spans(rel, masked):
+    """Line indexes belonging to test-gated `mod … { }` / `mac! { }` spans.
+
+    Every decision reads the mask (gate, item kind, body braces); line numbers
+    come from list indices, so masked and raw indices stay interchangeable.
+    """
+    skip = set()
+    i = 0
+    while i < len(masked):
+        attr = test_gate_match(masked[i])
+        if attr is None:
+            i += 1
+            continue
+        # The gated item may start on the attribute's own line
+        # (`#[cfg(test)] mod tests { }`).
+        rest = masked[i][attr.end():]
+        same_line = bool(rest.strip())
+        if same_line:
+            item_line = i
+            item_col = attr.end() + (len(rest) - len(rest.lstrip()))
+        else:
+            item_line = i + 1
+            while item_line < len(masked) and (
+                not masked[item_line].strip()
+                or masked[item_line].lstrip().startswith("#[")
+            ):
+                item_line += 1
+            if item_line >= len(masked):
+                fail(
+                    f"{rel}:{i + 1}: test-gated attribute at EOF — "
+                    "cannot classify the item"
+                )
+                i += 1
+                continue
+            item_col = 0
+        item = masked[item_line][item_col:]
+        if MOD_DECL_RE.match(item):
+            # Out-of-line `mod tests;`: the body is another file, so this
+            # declaration opens no span and the code below stays production.
+            i += 1
+            continue
+        if MOD_RE.match(item):
+            kind = "mod"
+        elif MACRO_BODY_RE.match(item):
+            kind = "macro"
+        elif BLOCK_RE.match(item):
+            # Statement-level `#[cfg(test)] { … }`: a balanced brace body the
+            # tracker can delimit exactly.
+            kind = "block"
+        else:
+            kind = None
+        if kind is not None:
+            # Both body kinds close at the matching brace in the masked code;
+            # a body that opens and closes on one line is that one line.
+            open_line, open_col = body_open(masked, item_line, item_col)
+            if open_line is None:
+                fail(f"{rel}:{i + 1}: test-gated {kind} without a body")
+                i = item_line + 1
+                continue
+            end = body_end(masked, open_line, open_col)
+            if end is None:
+                fail(f"{rel}:{i + 1}: test-gated {kind} body is unbalanced")
+                i = item_line + 1
+                continue
+            skip.update(range(i, end + 1))
+            i = end + 1
+            continue
+        if ITEM_RE.match(item):
+            # Test-only non-module item: not a cut point, so production below
+            # it stays visible.
+            i += 1
+            continue
+        if OPAQUE_RE.match(item):
+            fail(
+                f"{rel}:{i + 1}: test-gated attribute on an opaque body — "
+                "cannot classify the item"
+            )
+            i += 1
+            continue
+        # A struct field, expression or statement cannot open a module span.
+        i += 1
+    return skip
+
+
+def scan_file(path, base):
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(base))
+    rel = rel.replace(os.sep, "/")
+    masked = code_mask(lines)
+    skip = test_module_spans(rel, masked)
+    hits = []
+    for idx, raw in enumerate(lines):
+        if idx in skip:
+            continue
+        # Count every call, not every matching line.
+        occurrences = len(QUERY_RE.findall(masked[idx]))
+        if occurrences:
+            symbol = enclosing_symbol(masked, idx)
+            hits.extend([(idx + 1, raw.strip(), symbol)] * occurrences)
+    return rel, hits
+
+
+def repo_targets():
+    files = []
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--", "crates", "apps"],
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8")
+        files = [p for p in out.split("\0") if p]
+    except (OSError, subprocess.CalledProcessError):
+        for base in ("crates", "apps"):
+            for dirpath, _dirs, names in os.walk(os.path.join(root, base)):
+                for name in names:
+                    files.append(
+                        os.path.relpath(os.path.join(dirpath, name), root).replace(
+                            os.sep, "/"
+                        )
+                    )
+    return sorted(
+        (rel, root)
+        for rel in files
+        if SCAN_RE.match(rel) and os.path.isfile(os.path.join(root, rel))
+    )
+
+
+def fixture_targets(args):
+    targets = []
+    for arg in args:
+        path = arg if os.path.isabs(arg) else os.path.join(root, arg)
+        if os.path.isdir(path):
+            for dirpath, _dirs, files in os.walk(path):
+                for f in sorted(files):
+                    if f.endswith(".rs"):
+                        targets.append((os.path.join(dirpath, f), path))
+        elif os.path.isfile(path):
+            targets.append((path, os.path.dirname(path) or "."))
+        else:
+            fail(f"no such path: {arg}")
+    if not targets:
+        fail("nothing to scan")
+    return targets
+
+
+def main(argv):
+    print_allowlist = "--print-allowlist" in argv
+    args = [arg for arg in argv if arg != "--print-allowlist"]
+    fixture = bool(args)
+    targets = fixture_targets(args) if fixture else repo_targets()
+
+    observed = {}
+    first_hit = {}
+    owner_count = 0
+    crate_counts = {}
+
+    for path, base in targets:
+        rel, hits = scan_file(path, base)
+        crate = (
+            "/".join(rel.split("/")[:2])
+            if rel.startswith(("crates/", "apps/"))
+            else rel
+        )
+        for line, text, symbol in hits:
+            crate_counts[crate] = crate_counts.get(crate, 0) + 1
+            if rel.startswith(OWNER_PREFIX):
+                owner_count += 1
+                continue
+            key = (rel, symbol)
+            observed[key] = observed.get(key, 0) + 1
+            first_hit.setdefault(key, (line, text))
+
+    if print_allowlist:
+        for (rel, symbol), count in sorted(observed.items()):
+            print(f"{rel}\t{symbol}\t{count}\t{DEFAULT_DISPOSITION}")
+        for msg in errors:
+            print(f"FAILED: {msg}")
+        return 1 if errors else 0
+
+    if fixture and not allowlist_override:
+        allow = {}
+    else:
+        allow = load_allowlist()
+
+    violations = 0
+    for (rel, symbol), count in sorted(observed.items()):
+        if (rel, symbol) not in allow:
+            violations += 1
+            line, _text = first_hit[(rel, symbol)]
+            print(
+                f"FAILED: unmatched SQL site: {rel}:{line} {symbol} ×{count} — "
+                f"suggest allowlist row: {rel}\t{symbol}\t{count}\t"
+                f"{DEFAULT_DISPOSITION}"
+            )
+            continue
+        expected, _disposition, num = allow[(rel, symbol)]
+        if count != expected:
+            fail(
+                f"{allowlist_path}:{num}: count mismatch for {rel} {symbol}: "
+                f"observed {count}, expected {expected}"
+            )
+
+    for (rel, symbol), (expected, _disposition, num) in sorted(allow.items()):
+        if (rel, symbol) not in observed:
+            fail(
+                f"{allowlist_path}:{num}: stale allowlist row (no matching SQL "
+                f"site): {rel} {symbol} (expected {expected})"
+            )
+
+    if crate_counts:
+        print("SQL sites per crate:")
+        for crate, count in sorted(crate_counts.items()):
+            print(f"  {crate}: {count}")
+
+    for msg in errors:
+        print(f"FAILED: {msg}")
+
+    if violations or errors:
+        print(
+            f"\nSQL ownership guard FAILED: {violations} unmatched SQL site(s), "
+            f"{len(errors)} allowlist/guard error(s). Keep SQL in "
+            "crates/nexus-local-db or add an exact allowlist row."
+        )
+    else:
+        print(
+            f"\nSQL ownership guard OK: {owner_count} owner SQL site(s) in "
+            f"crates/nexus-local-db, {sum(observed.values())} allowlisted SQL "
+            f"site(s) across {len(allow)} row(s)."
+        )
+
+    return 1 if (violations or errors) else 0
+
+
+try:
+    sys.exit(main(sys.argv[1:]))
+except SystemExit:
+    raise
+except Exception as exc:  # annotate, never dump a traceback
+    print(f"FAILED: sql ownership guard crashed: {exc!r}")
+    sys.exit(1)
+PY
