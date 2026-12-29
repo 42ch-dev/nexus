@@ -52,7 +52,7 @@ export function AppShell() {
   const workShell = isWorkShellRoute(pathname);
   const activeCreatorId = useActiveCreatorId();
   const isCreator = entrance === 'content-creator';
-  const worldsQuery = useNarrativeWorlds({ enabled: isCreator });
+  const worldsQuery = useNarrativeWorlds({ enabled: isCreator, scopeKey: activeCreatorId });
   const hasWorlds = (worldsQuery.data?.length ?? 0) > 0;
 
   // R4: Memory unlocks once the active creator has at least one World.
@@ -137,14 +137,22 @@ export function AppShell() {
  * reason as toast and NEVER create the lazy factory — the route chunk stays
  * unrequested. Unlocked apps render through `React.lazy(app.load)`.
  */
-// Module-scoped lazy cache: a stable component identity per app keeps React
-// Router's transition from suspending forever on a freshly created lazy type.
-const lazyByAppId = new Map<AppId, LazyExoticComponent<ComponentType>>();
+// Module-scoped lazy cache keyed by load fn: a stable component identity per
+// loader keeps React Router's transition from suspending forever on a freshly
+// created lazy type, while a replaced loader (HMR/tests) or rejected import is
+// not pinned to a stale entry.
+const lazyByLoad = new WeakMap<AppDef['load'], LazyExoticComponent<ComponentType>>();
 function getLazyAppComponent(app: AppDef) {
-  let component = lazyByAppId.get(app.id);
+  const load = app.load;
+  let component = lazyByLoad.get(load);
   if (!component) {
-    component = lazy(app.load);
-    lazyByAppId.set(app.id, component);
+    component = lazy(() =>
+      load().catch((error: unknown) => {
+        lazyByLoad.delete(load);
+        throw error;
+      }),
+    );
+    lazyByLoad.set(load, component);
   }
   return component;
 }
@@ -156,7 +164,7 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
   const { toast } = useToast();
   const app = appsForEntrance(entrance).find((a) => a.id === appId) ?? null;
   const worldGated = app?.lockedUntil === 'world-exists';
-  const worldsQuery = useNarrativeWorlds({ enabled: worldGated });
+  const worldsQuery = useNarrativeWorlds({ enabled: worldGated, scopeKey: activeCreatorId });
   const worldsPending = worldGated && worldsQuery.isPending;
   const worldsNonEmpty = (worldsQuery.data?.length ?? 0) > 0;
   const locked =

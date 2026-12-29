@@ -22,6 +22,7 @@ import { appsForEntrance, RAIL_LOCK_REASON, type AppDef } from '@/lib/app-regist
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient } from '@/lib/nexus';
+import { useSetActiveCreatorId } from '@/lib/active-creator-context';
 
 vi.mock('@/components/canvas/canvas-nav-commands', () => ({
   CanvasNavCommands: () => null,
@@ -205,6 +206,93 @@ describe('AppShell', () => {
       });
       await userEvent.setup().click(memoryLink);
       expect(await screen.findByTestId('memory-lazy-page', undefined, { timeout: 3000 })).toBeInTheDocument();
+    } finally {
+      memoryDef.load = originalLoad;
+    }
+  });
+
+  it('switching active creator to one without worlds never unlocks memory from the previous creator cache', async () => {
+    let switched = false;
+    let finishCreatorB!: () => void;
+    const creatorBGate = new Promise<void>((resolve) => {
+      finishCreatorB = resolve;
+    });
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', async () => {
+        if (!switched) {
+          return HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'A World' }] });
+        }
+        await creatorBGate;
+        return HttpResponse.json({ worlds: [] });
+      }),
+    );
+    function SwitchCreator() {
+      const setActiveCreatorId = useSetActiveCreatorId();
+      return (
+        <button type="button" onClick={() => setActiveCreatorId('creator-b')}>
+          switch
+        </button>
+      );
+    }
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    renderInApp(
+      <ThemeProvider>
+        <SettingsModalProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="*" element={<SwitchCreator />} />
+            </Route>
+          </Routes>
+        </SettingsModalProvider>
+      </ThemeProvider>,
+      { activeCreatorId: 'creator-a', client: new BrowserClient() },
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('rail-item-memory').tagName).toBe('A');
+      expect(window.localStorage.getItem('nexus-activation:creator-a')).toContain('memory');
+    });
+
+    switched = true;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'switch' }));
+    // While B's worlds request is in flight, A's cached list must not unlock B.
+    expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+    expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true');
+
+    finishCreatorB();
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
+    expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+  });
+
+  it('uses the replacement load function when an app loader is swapped', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    const memoryDef = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    const originalLoad = memoryDef.load;
+    const firstLoad = vi.fn<AppDef['load']>(() =>
+      Promise.resolve({ default: () => <div data-testid="memory-v1">v1</div> }),
+    );
+    const secondLoad = vi.fn<AppDef['load']>(() =>
+      Promise.resolve({ default: () => <div data-testid="memory-v2">v2</div> }),
+    );
+    const mount = () =>
+      renderInApp(<AppModuleRoute appId="memory" />, {
+        activeCreatorId: 'creator-a',
+        client: new BrowserClient(),
+      });
+    try {
+      memoryDef.load = firstLoad;
+      const first = mount();
+      expect(await screen.findByTestId('memory-v1')).toBeInTheDocument();
+      first.unmount();
+
+      memoryDef.load = secondLoad;
+      const second = mount();
+      expect(await screen.findByTestId('memory-v2')).toBeInTheDocument();
+      expect(firstLoad).toHaveBeenCalledTimes(1);
+      expect(secondLoad).toHaveBeenCalledTimes(1);
+      second.unmount();
     } finally {
       memoryDef.load = originalLoad;
     }
