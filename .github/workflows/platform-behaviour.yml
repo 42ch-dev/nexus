@@ -102,6 +102,7 @@ jobs:
           workspaces: .
           cache-all-crates: false
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check explicit-home regression tests
         if: runner.os == 'Windows'
