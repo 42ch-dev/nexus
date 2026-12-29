@@ -47,7 +47,9 @@ use std::sync::Arc;
 use crate::host::types::{ProviderId, TimeoutConfig};
 use crate::host::HostRuntime;
 use async_trait::async_trait;
-use nexus_capability::{PromptExecutor, WorkspaceExecutor, WorkspaceStateProvider};
+use nexus_capability::{
+    CapabilityError, DaemonToolDispatch, PromptExecutor, WorkspaceExecutor, WorkspaceStateProvider,
+};
 use nexus_provider_ports::ProviderPort;
 use nexus_session_storage::run_state::{RunRecord, WorkflowStateStore};
 use nexus_session_storage::storage::sqlite::SqliteSessionStorage;
@@ -283,8 +285,61 @@ impl CoreService {
             workspace_commit: Some(commit_authority),
             workspace_root: Some(canonical_root),
             nexus_home: Some(self.inner.nexus_home.clone()),
+            daemon_tool_dispatch: Some(Arc::new(ScheduleToolDispatch::new(self.clone()))),
             ..RunnerDeps::default()
         })
+    }
+}
+
+/// Production [`DaemonToolDispatch`] over the core's established execution
+/// owner.
+///
+/// The orchestration engine calls this on a schedule tick to run `nexus.*`
+/// tools in-process. It routes every call through
+/// [`ExecutionHandle::execute_schedule_tool`], so the internal schedule
+/// runner's server-resolved schedule identity is injected — never a
+/// caller-supplied one.
+pub struct ScheduleToolDispatch {
+    core: CoreService,
+}
+
+impl ScheduleToolDispatch {
+    /// Build the dispatch over the core whose established execution owner
+    /// serves the schedule tick.
+    #[must_use]
+    pub(crate) const fn new(core: CoreService) -> Self {
+        Self { core }
+    }
+}
+
+#[async_trait]
+impl DaemonToolDispatch for ScheduleToolDispatch {
+    async fn dispatch_tool(
+        &self,
+        tool_name: &str,
+        args: &serde_json::Value,
+        request_id: &str,
+    ) -> Result<serde_json::Value, CapabilityError> {
+        let principal = self
+            .core
+            .active_principal()
+            .await
+            .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+        let handle = self.core.execution().ok_or_else(|| {
+            CapabilityError::Internal("no execution owner is established".to_string())
+        })?;
+        let request = nexus_contracts::ToolsApi {
+            tool_name: tool_name.to_string(),
+            parameters: args.clone(),
+            session_id: None,
+            request_id: Some(request_id.to_string()),
+            caller_kind: None,
+        };
+        let response = handle
+            .execute_schedule_tool(&principal, request)
+            .await
+            .map_err(|error| CapabilityError::Internal(error.to_string()))?;
+        Ok(response.result)
     }
 }
 

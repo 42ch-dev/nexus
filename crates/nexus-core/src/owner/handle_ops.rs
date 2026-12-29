@@ -64,6 +64,7 @@ use nexus_contracts::local::schedule::{
     ScheduleStatus,
 };
 use nexus_contracts::CoreRunEventsRequest;
+use nexus_home_layout::active_context::read_active_creator_id;
 use nexus_orchestration::preset_gates::{
     evaluate_gates, GateEvalError, PresetInput, PreviousPresetLookup, PreviousPresetResult,
     WorkSnapshot,
@@ -788,11 +789,15 @@ impl ExecutionHandle {
     ///
     /// Internal schedule dispatch only, never wire-exposed: resolves the
     /// active running schedule run's server-recorded in-flight host session
-    /// id for the admitted creator and injects it as the request's schedule
-    /// identity, so the capability spine derives the owning
-    /// `daemon:schedule:<schedule_id>` runtime-lock holder. With no running
-    /// schedule run carrying an in-flight host session, both identity fields
-    /// are cleared and the request dispatches as an ordinary caller.
+    /// id for the creator and injects it as the request's schedule identity,
+    /// so the capability spine derives the owning
+    /// `daemon:schedule:<schedule_id>` runtime-lock holder. The creator is
+    /// read the same way `trusted_holder_for_request` reads it — the active
+    /// creator on disk when configured, falling back to the admitted
+    /// principal's creator. With no running schedule run carrying an
+    /// in-flight host session, or more than one such run (ambiguous, fail
+    /// closed), both identity fields are cleared and the request dispatches
+    /// as an ordinary caller.
     ///
     /// # Errors
     /// `Closing` when the owner is shutting down; otherwise the dispatch
@@ -803,14 +808,13 @@ impl ExecutionHandle {
         mut request: ToolsApi,
     ) -> CoreResult<CoreToolExecuteResponse> {
         let context = self.admit_tool_dispatch(principal)?;
-        let active = nexus_local_db::runtime_lock::active_schedule_run(
-            context.pool(),
-            principal.creator_id(),
-        )
-        .await
-        .map_err(|e| CoreError::Internal {
-            category: format!("DATABASE_ERROR: active schedule run lookup failed: {e}"),
-        })?;
+        let creator_id = read_active_creator_id(&context.nexus_home)
+            .unwrap_or_else(|| principal.creator_id().to_string());
+        let active = nexus_local_db::runtime_lock::active_schedule_run(context.pool(), &creator_id)
+            .await
+            .map_err(|e| CoreError::Internal {
+                category: format!("DATABASE_ERROR: active schedule run lookup failed: {e}"),
+            })?;
         if let Some((_holder, host_session_id)) = active {
             request.caller_kind = Some(ToolsApiCallerKind::Schedule);
             request.session_id = Some(host_session_id);
@@ -2790,6 +2794,43 @@ mod tests {
             holder(f.core.pool()).await.as_deref(),
             Some(recorded.as_str()),
             "the recorded holder is untouched"
+        );
+    }
+
+    /// The production daemon tool dispatch routes through
+    /// `execute_schedule_tool`, so a schedule tick's Works write reuses the
+    /// recorded schedule holder instead of being refused `work_locked`.
+    #[tokio::test]
+    async fn schedule_tool_dispatch_routes_through_execute_schedule_tool() {
+        let f = fixture().await;
+        let recorded = seed_schedule_run(
+            f.core.pool(),
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
+        record_schedule_holder(f.core.pool(), &recorded).await;
+        let path = format!("Works/{WORK_REF}/Stories/ch1.md");
+        let dispatch = crate::owner::production::ScheduleToolDispatch::new(f.core.clone());
+
+        let result = nexus_capability::DaemonToolDispatch::dispatch_tool(
+            &dispatch,
+            "fs/write_text_file",
+            &serde_json::json!({ "path": path, "content": "dispatch body" }),
+            "req-1",
+        )
+        .await
+        .expect("the schedule tick dispatches through execute_schedule_tool");
+        assert_eq!(result, serde_json::json!({ "written": true }));
+        assert_eq!(
+            std::fs::read_to_string(f.workspace.path().join(&path)).expect("read"),
+            "dispatch body"
+        );
+        assert_eq!(
+            holder(f.core.pool()).await.as_deref(),
+            Some(recorded.as_str()),
+            "the dispatch reuses and preserves the recorded schedule holder"
         );
     }
 }

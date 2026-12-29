@@ -67,11 +67,13 @@ async fn running_schedule_runs(
 
 /// Resolve the active running schedule run for `creator_id`.
 ///
-/// Returns `(daemon:schedule:<schedule_id>, in_flight.host_session_id)` for the
-/// newest running `creator_schedules` row whose joined `orchestration_sessions`
-/// row records an in-flight host session id in `run_state_json` — never the
-/// public `creator_schedules.current_session_id`. A creator with no running
-/// schedule run carrying an in-flight host session yields `None`.
+/// Returns `(daemon:schedule:<schedule_id>, in_flight.host_session_id)` only
+/// when EXACTLY ONE running `creator_schedules` row for `creator_id` has a
+/// joined `orchestration_sessions` row recording an in-flight host session id
+/// in `run_state_json` — never the public
+/// `creator_schedules.current_session_id`. Zero such runs, or more than one
+/// (concurrent running schedules are ambiguous), yields `None`: the lookup
+/// fails closed and never picks a run by `updated_at`.
 ///
 /// # Errors
 ///
@@ -80,11 +82,13 @@ pub async fn active_schedule_run(
     pool: &SqlitePool,
     creator_id: &str,
 ) -> Result<Option<(String, String)>, LocalDbError> {
-    Ok(running_schedule_runs(pool, creator_id)
-        .await?
-        .into_iter()
-        .next()
-        .map(|(schedule_id, host_session_id)| (schedule_holder(&schedule_id), host_session_id)))
+    let runs = running_schedule_runs(pool, creator_id).await?;
+    Ok(match runs.as_slice() {
+        [(schedule_id, host_session_id)] => {
+            Some((schedule_holder(schedule_id), host_session_id.clone()))
+        }
+        _ => None,
+    })
 }
 
 /// Resolve the schedule-run holder bound to `session_id`.
@@ -768,6 +772,61 @@ mod tests {
             active_schedule_run(&pool, "ctr_test").await.unwrap(),
             None,
             "a non-running schedule yields no active run"
+        );
+    }
+
+    #[tokio::test]
+    async fn active_schedule_run_fails_closed_on_ambiguous_running_schedules() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        for (session_id, host_session_id, schedule_id, updated_at) in [
+            ("sess_run_a", "host-sess-a", "SCH_A", now),
+            ("sess_run_b", "host-sess-b", "SCH_B", now + 1),
+        ] {
+            sqlx::query(
+                "INSERT INTO orchestration_sessions \
+                 (session_id, creator_id, preset_id, preset_version, status, context_json, \
+                  run_state_json, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+            )
+            .bind(session_id)
+            .bind(format!(
+                "{{\"in_flight\":{{\"host_session_id\":\"{host_session_id}\"}}}}"
+            ))
+            .bind(updated_at)
+            .bind(updated_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO creator_schedules \
+                 (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+                  current_core_context_version, current_session_id, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', 'serial', 0, ?, ?, ?)",
+            )
+            .bind(schedule_id)
+            .bind(session_id)
+            .bind(updated_at)
+            .bind(updated_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            None,
+            "two running schedules with in-flight host sessions are ambiguous; fail closed"
+        );
+        sqlx::query(
+            "UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = 'SCH_B'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            Some((schedule_holder("SCH_A"), "host-sess-a".to_string())),
+            "one remaining running run resolves unambiguously"
         );
     }
 
