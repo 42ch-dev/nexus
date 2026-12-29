@@ -40,11 +40,14 @@ struct Env {
 
 fn seed_env() -> Env {
     let common::TestHome {
-        _tmp,
+        _tmp: tmp,
         user_home,
         ..
     } = common::seed_home(CREATOR, "default");
-    Env { _tmp, user_home }
+    Env {
+        _tmp: tmp,
+        user_home,
+    }
 }
 
 async fn open_port(env: &Env) -> (CoreService, Arc<dyn MemoryPort + Send + Sync>) {
@@ -78,7 +81,12 @@ async fn ensure(provider: &(dyn MemoryPort + Send + Sync)) {
 }
 
 /// Author one profile kind; the document is the authored content, never policy.
-async fn author(provider: &(dyn MemoryPort + Send + Sync), kind: &str, body: &str, key: &str) -> Value {
+async fn author(
+    provider: &(dyn MemoryPort + Send + Sync),
+    kind: &str,
+    body: &str,
+    key: &str,
+) -> Value {
     author_document(provider, kind, "markdown", body, None, key).await
 }
 
@@ -109,10 +117,7 @@ async fn author_document(
     )
 }
 
-async fn read_profiles(
-    provider: &(dyn MemoryPort + Send + Sync),
-    kinds: Option<&[&str]>,
-) -> Value {
+async fn read_profiles(provider: &(dyn MemoryPort + Send + Sync), kinds: Option<&[&str]>) -> Value {
     let mut request = json!({ "space_id": SPACE, "subject_id": SUBJECT });
     if let Some(kinds) = kinds {
         request["profile_kinds"] = json!(kinds);

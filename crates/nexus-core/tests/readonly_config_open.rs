@@ -45,7 +45,9 @@ fn spoke_principal() -> spoke_schemas::Principal {
 
 /// Probe a write through the pinned port: `Ok` would mean the open is
 /// writable, a refusal proves the read-only access reached the port.
-async fn probe_write(core: &CoreService) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
+async fn probe_write(
+    core: &CoreService,
+) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
     core.memory_port_for_test()
         .expect("the local default is pinned")
         .ensure_subject(
@@ -73,7 +75,10 @@ impl Home {
             &user_home, CREATOR, SLUG,
         ))
         .expect("workspace dir");
-        let home = Self { _tmp: tmp, user_home };
+        let home = Self {
+            _tmp: tmp,
+            user_home,
+        };
         let mut text = format!(
             "active_creator_id = \"{CREATOR}\"\n\
              [active_workspace_slug_by_creator]\n\

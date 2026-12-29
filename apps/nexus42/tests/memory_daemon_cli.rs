@@ -87,8 +87,7 @@ async fn open_seed_core(env: &MemoryEnv) -> (CoreService, Principal) {
 /// its own workspace claim.
 async fn close_seed_core(env: &MemoryEnv, core: CoreService) {
     core.close().await.expect("seed core closes");
-    let db_path =
-        workspace_state_db_path(env.fixture.home.path(), &env.creator_id, WORKSPACE_SLUG);
+    let db_path = workspace_state_db_path(env.fixture.home.path(), &env.creator_id, WORKSPACE_SLUG);
     release_retained_writer_guards(&db_path);
 }
 
@@ -97,7 +96,7 @@ fn pending_capture(
     env: &MemoryEnv,
     index: usize,
     raw_digest: &str,
-    created_at: Option<String>,
+    created_at: Option<&str>,
 ) -> CreatePendingReviewRequest {
     serde_json::from_value(serde_json::json!({
         "pending_id": format!("pending_test_{index}"),
@@ -139,9 +138,12 @@ async fn seed_pending_desc(env: &MemoryEnv, n: usize) {
              informational content that counts as FragmentOnly for research tasks."
         );
         let created_at = Some((base - chrono::Duration::minutes(minutes_back)).to_rfc3339());
-        core.create_pending_review(&principal, pending_capture(env, i, &digest, created_at))
-            .await
-            .expect("seed pending review");
+        core.create_pending_review(
+            &principal,
+            pending_capture(env, i, &digest, created_at.as_deref()),
+        )
+        .await
+        .expect("seed pending review");
     }
     close_seed_core(env, core).await;
 }

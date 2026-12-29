@@ -116,11 +116,10 @@ async fn memory_table_cohorts_match_fixture() {
     let tmp = tempfile::NamedTempFile::new().unwrap();
     let pool = nexus_local_db::init_pool(tmp.path()).await.unwrap();
     // SAFETY: test-only — schema snapshot of live table names.
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table'")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table'")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     let tables: BTreeSet<String> = rows.into_iter().map(|(name,)| name).collect();
     for table in &retired {
         assert!(
@@ -129,7 +128,10 @@ async fn memory_table_cohorts_match_fixture() {
         );
     }
     for table in &shared {
-        assert!(tables.contains(table), "shared memory table missing: {table}");
+        assert!(
+            tables.contains(table),
+            "shared memory table missing: {table}"
+        );
     }
 }
 
@@ -186,11 +188,10 @@ async fn open_writer_pool(
 
 async fn table_names(pool: &sqlx::SqlitePool) -> BTreeSet<String> {
     // SAFETY: test-only — schema snapshot of live table names.
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table'")
-            .fetch_all(pool)
-            .await
-            .unwrap();
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table'")
+        .fetch_all(pool)
+        .await
+        .unwrap();
     rows.into_iter().map(|(name,)| name).collect()
 }
 
@@ -308,7 +309,10 @@ async fn shared_memory_rows_survive_drop_migration() {
     assert_eq!(before, after, "shared-table rows must survive the drop");
     let tables = table_names(&plain).await;
     for table in &retired {
-        assert!(!tables.contains(table), "retired table still exists: {table}");
+        assert!(
+            !tables.contains(table),
+            "retired table still exists: {table}"
+        );
     }
     for table in &shared {
         assert!(tables.contains(table), "shared table was dropped: {table}");

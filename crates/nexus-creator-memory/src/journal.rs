@@ -138,10 +138,11 @@ use crate::errors::MemoryError;
 /// The memory file root inside the workspace directory, next to `state.db`.
 pub const FILES_DIR: &str = "memory-store";
 
-/// How many unsettled intents one recovery pass settles. Recovery runs at open
-/// and must never page an unbounded journal; a pass that leaves work behind
-/// marks it [`STATE_DEFERRED`], which reads answer terminally until a later
-/// pass reaches it.
+/// How many unsettled intents one recovery pass settles.
+///
+/// Recovery runs at open and must never page an unbounded journal; a pass that
+/// leaves work behind marks it [`STATE_DEFERRED`], which reads answer
+/// terminally until a later pass reaches it.
 pub const RECOVERY_BOUND: i64 = 64;
 
 pub const STATE_PENDING: &str = "pending";
@@ -151,8 +152,9 @@ pub const STATE_QUARANTINED: &str = "quarantined";
 /// withheld and a later pass retries it.
 pub const STATE_DEFERRED: &str = "deferred";
 
-/// The workspace publication lock file, at the root of the provider's own file
-/// tree. Hidden, never removed: unlinking it would let the next holder lock a
+/// The workspace publication lock file, at the root of the provider's own file tree.
+///
+/// Hidden, never removed: unlinking it would let the next holder lock a
 /// different inode while an earlier one still holds the old.
 pub const PUBLISH_LOCK_FILE: &str = ".memory-publish.lock";
 
@@ -226,6 +228,9 @@ impl PublishFlock {
     /// caller drops the task handle, never the lease: the section still runs its
     /// ordered operations to completion and releases the lock itself, which is
     /// what keeps a committed effect from outliving its own lock.
+    ///
+    /// # Panics
+    /// If the blocking task carrying the section is cancelled by the runtime.
     pub async fn section<T, F>(self, work: F) -> (Self, T)
     where
         F: FnOnce() -> T + Send + 'static,
@@ -247,19 +252,21 @@ pub trait EffectPublisher: Send + Sync {
 
 /// The default publisher: stages each effect under the memory file root,
 /// installs it without clobbering foreign bytes, and settles a receipt from the
-/// crash-consistent state on disk. Both entry points serialize on
-/// [`PublishFlock`].
+/// crash-consistent state on disk.
+///
+/// Both entry points serialize on [`PublishFlock`].
 #[derive(Debug, Clone)]
 pub struct StagedFilePublisher {
     root: PathBuf,
 }
 
 impl StagedFilePublisher {
-    pub fn new(root: PathBuf) -> Self {
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
         Self { root }
     }
 
-    fn journal_error(step: &str, error: std::io::Error) -> MemoryError {
+    fn journal_error(step: &str, error: &std::io::Error) -> MemoryError {
         MemoryError::Journal(format!("file effect {step}: {error}"))
     }
 }
@@ -280,7 +287,7 @@ impl EffectPublisher for StagedFilePublisher {
         let planned = parse_effects(effects)?;
         let (lease, ()) = PublishFlock::acquire(&self.root, (), || {})
             .await
-            .map_err(|error| Self::journal_error("publication lock", error))?;
+            .map_err(|error| Self::journal_error("publication lock", &error))?;
         let (root, receipt) = (self.root.clone(), receipt_id.to_string());
         let (_lease, published) = lease
             .section(move || {
@@ -293,14 +300,14 @@ impl EffectPublisher for StagedFilePublisher {
                 Ok(())
             })
             .await;
-        published.map_err(|error| Self::journal_error("publish failed", error))
+        published.map_err(|error| Self::journal_error("publish failed", &error))
     }
 
     async fn recover(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError> {
         let planned = parse_effects(effects)?;
         let (lease, ()) = PublishFlock::acquire(&self.root, (), || {})
             .await
-            .map_err(|error| Self::journal_error("publication lock", error))?;
+            .map_err(|error| Self::journal_error("publication lock", &error))?;
         let (root, receipt) = (self.root.clone(), receipt_id.to_string());
         let (_lease, settled) = lease
             .section(move || {
@@ -316,10 +323,10 @@ impl EffectPublisher for StagedFilePublisher {
     }
 }
 
-/// One planned file write: the target relative to the file root, the exact
-/// bytes, their digest, and the digest of the projection this intent replaces.
-/// The same shape is stored in the journal and replayed by recovery, so an
-/// intent and its effect cannot drift.
+/// One planned file write: target, exact bytes, digests, and replaced projection.
+///
+/// The target is relative to the file root. The same shape is stored in the
+/// journal and replayed by recovery, so an intent and its effect cannot drift.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEffect {
     pub path: String,
@@ -335,6 +342,7 @@ pub struct FileEffect {
 
 impl FileEffect {
     /// Declare the projection this effect replaces.
+    #[must_use]
     pub fn over(mut self, prior: Option<String>) -> Self {
         self.prior = prior;
         self
@@ -481,6 +489,9 @@ fn obsolete(bytes: &[u8], effect: &FileEffect) -> bool {
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+///
+/// # Errors
+/// The I/O error that prevented writing the staged file.
 pub fn stage(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Result<()> {
     write_staged(root, receipt_id, effect).map(|_| ())
 }
@@ -490,6 +501,10 @@ pub fn stage(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Res
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+///
+/// # Errors
+/// The I/O error that prevented reading, verifying, installing, or syncing the
+/// target.
 pub fn publish(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Result<()> {
     let Some(target) = resolve(root, effect) else {
         return Err(std::io::Error::other("unsafe journal target"));
@@ -669,15 +684,17 @@ fn restore(scratch: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Settle one target from the crash-consistent state on disk: publish an
-/// already-consistent target, complete from a scratch a crash left behind,
-/// publish a matching staged file, or regenerate the staged file from the
-/// journaled bytes. Anything that would overwrite content the intent did not
-/// produce is quarantined instead, and obsolete scratch — this intent's own
-/// bytes or the predecessor it replaces — never survives the settlement.
+/// Settle one target from the crash-consistent state on disk.
+///
+/// Publish an already-consistent target, complete from a scratch a crash left
+/// behind, publish a matching staged file, or regenerate the staged file from
+/// the journaled bytes. Anything that would overwrite content the intent did
+/// not produce is quarantined instead, and obsolete scratch — this intent's
+/// own bytes or the predecessor it replaces — never survives the settlement.
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+#[must_use]
 pub fn settle(root: &Path, receipt_id: &str, effect: &FileEffect) -> Settled {
     settle_verifying(root, receipt_id, effect, &noop)
 }

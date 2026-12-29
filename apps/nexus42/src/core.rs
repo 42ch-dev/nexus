@@ -316,7 +316,6 @@ pub fn map_core_error(err: CoreError) -> CliError {
     }
 }
 
-
 /// Map a coded refusal to the retained `[code] message` envelope at the status
 /// the family table assigns.
 fn map_coded_refusal(code: &str, message: &str) -> CliError {

@@ -1,4 +1,4 @@
-//! The open's pinned MindCore memory port and its open/close lifecycle.
+//! The open's pinned `MindCore` memory port and its open/close lifecycle.
 //!
 //! The port is crate-private, so these regressions drive it through the public
 //! open surface: the local default serves memory, close is idempotent, and a
@@ -11,7 +11,7 @@ use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService};
 use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_local_db::writer_protocol::{join_live_engine_pool, GuardedPoolOptions};
 use serde_json::json;
-use spoke_operations::{spoke_schemas, MemoryPort, SpokeResult};
+use spoke_operations::{spoke_schemas, SpokeResult};
 use tempfile::TempDir;
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -39,7 +39,10 @@ impl Env {
             ),
         )
         .expect("seed config");
-        Self { _tmp: tmp, user_home }
+        Self {
+            _tmp: tmp,
+            user_home,
+        }
     }
 
     fn options(&self, access: CoreAccess) -> CoreOpenOptions {
@@ -73,7 +76,11 @@ async fn pinned_space_id(core: &CoreService) -> String {
     {
         SpokeResult::Ok(_) => {}
         SpokeResult::Reject(reject) => {
-            panic!("describe refused: {}: {}", reject.code.as_str(), reject.message)
+            panic!(
+                "describe refused: {}: {}",
+                reject.code.as_str(),
+                reject.message
+            )
         }
     }
     sqlx::query_scalar("SELECT space_id FROM memory_spaces ORDER BY space_id LIMIT 1")
@@ -84,7 +91,9 @@ async fn pinned_space_id(core: &CoreService) -> String {
 
 /// Probe a write through the pinned port: `Ok` proves the port is writable, a
 /// refusal proves it is read-only.
-async fn probe_write(core: &CoreService) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
+async fn probe_write(
+    core: &CoreService,
+) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
     core.memory_port_for_test()
         .expect("pinned port")
         .ensure_subject(

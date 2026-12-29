@@ -67,9 +67,9 @@ use crate::service::CoreService;
 use spoke_operations::{spoke_schemas, MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
 
 /// Subject namespace of the workspace's Creator bearer (`kind.ns`).
-pub(crate) const CREATOR_KIND_NS: &str = "nexus_creator";
+pub const CREATOR_KIND_NS: &str = "nexus_creator";
 /// Subject namespace of a Character bearer (its `kind_id` is the character id).
-pub(crate) const CHARACTER_KIND_NS: &str = "nexus_character";
+pub const CHARACTER_KIND_NS: &str = "nexus_character";
 /// Reserved prefix for Character run-capture pending ids.
 const RUN_PENDING_ID_PREFIX: &str = "run_";
 /// Legacy source family of a Creator long-term memory record.
@@ -80,7 +80,7 @@ const LEGACY_ID_PREFIX: &str = "lgc";
 const LEGACY_HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
 
 /// The nine authored record kinds, namespaced (D-7's lossless bijection).
-pub(crate) const NEXUS_MEMORY_KINDS: [&str; 9] = [
+pub const NEXUS_MEMORY_KINDS: [&str; 9] = [
     "story_summary",
     "research_material",
     "review_note",
@@ -93,7 +93,7 @@ pub(crate) const NEXUS_MEMORY_KINDS: [&str; 9] = [
 ];
 
 /// D-7: every Nexus authored kind keeps its own name under `nexus.`.
-pub(crate) fn namespaced_record_kind(memory_kind: &str) -> String {
+pub fn namespaced_record_kind(memory_kind: &str) -> String {
     format!("nexus.{memory_kind}")
 }
 
@@ -105,12 +105,12 @@ fn memory_kind_of(record_kind: &str) -> Option<&str> {
 }
 
 /// The provider subject id of the workspace Creator's bearer.
-pub(crate) fn creator_subject_id(creator_id: &str) -> String {
+pub fn creator_subject_id(creator_id: &str) -> String {
     format!("sbj_legacy_creator_{creator_id}")
 }
 
 /// The provider subject id of a Character bearer.
-pub(crate) fn character_subject_id(character_id: &str) -> String {
+pub fn character_subject_id(character_id: &str) -> String {
     format!("sbj_legacy_character_{character_id}")
 }
 
@@ -164,7 +164,7 @@ fn map_wire<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Cor
     serde_json::from_value(json).map_err(wire_err)
 }
 
-/// The MindCore capture source anchor: the session names the source, the
+/// The `MindCore` capture source anchor: the session names the source, the
 /// captured digest its quoted byte span.
 fn capture_anchor_extensions(session_id: &str, raw_digest: &str) -> Value {
     json!({
@@ -188,7 +188,6 @@ fn invalid_input(message: impl Into<String>) -> CoreError {
 fn optional_str(value: Option<&impl std::ops::Deref<Target = String>>) -> Option<&str> {
     value.map(|s| s.as_str())
 }
-
 
 /// The record ids one committed review must name, validated against the
 /// decision Core actually issued (`spoke-memory-protocol` §7.15).
@@ -515,6 +514,7 @@ impl MemoryAdapter {
     }
 
     /// Map a port result as JSON, or its refusal.
+    #[allow(clippy::unused_self)]
     fn ok<T: serde::Serialize>(&self, result: SpokeResult<T>) -> CoreResult<Value> {
         match result {
             SpokeResult::Ok(value) => serde_json::to_value(&value).map_err(wire_err),
@@ -523,12 +523,14 @@ impl MemoryAdapter {
     }
 
     /// Map a port refusal onto the retained core error taxonomy.
+    #[allow(clippy::unused_self)]
     fn refuse(&self, reject: &SpokeReject) -> CoreError {
         memory_reject(reject)
     }
 
     /// Whether this refusal proves the retained no-effect answer for one of
     /// `codes`.
+    #[allow(clippy::unused_self)]
     fn proves(&self, reject: &SpokeReject, codes: &[SpokeRejectCode]) -> bool {
         codes.contains(&reject.code)
     }
@@ -552,10 +554,7 @@ impl MemoryAdapter {
                 "limit": self.port.page_size().get(),
                 "cursor": cursor,
             }))?;
-            let body = self.ok(self
-                .port
-                .list_candidates(&self.principal, request)
-                .await)?;
+            let body = self.ok(self.port.list_candidates(&self.principal, request).await)?;
             rows.extend(
                 body["candidates"]
                     .as_array()
@@ -595,10 +594,7 @@ impl MemoryAdapter {
                 "limit": self.port.page_size().get(),
                 "cursor": cursor,
             }))?;
-            let body = self.ok(self
-                .port
-                .list_candidates(&self.principal, request)
-                .await)?;
+            let body = self.ok(self.port.list_candidates(&self.principal, request).await)?;
             count += body["candidates"]
                 .as_array()
                 .into_iter()
@@ -697,10 +693,7 @@ impl MemoryAdapter {
         &self,
         request: spoke_schemas::MemoryRecordsListRequest,
     ) -> CoreResult<Value> {
-        self.ok(self
-            .port
-            .list_records(&self.principal, request)
-            .await)
+        self.ok(self.port.list_records(&self.principal, request).await)
     }
 
     /// One kind-filtered family read of the subject's retained records, as the
@@ -745,11 +738,7 @@ impl MemoryAdapter {
             "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
         }))?;
-        match self
-            .port
-            .get_subject(&self.principal, request)
-            .await
-        {
+        match self.port.get_subject(&self.principal, request).await {
             SpokeResult::Ok(body) => {
                 let body = serde_json::to_value(&body).map_err(wire_err)?;
                 Ok(body["subject"]["status"].as_str() == Some("archived"))
@@ -769,10 +758,7 @@ impl MemoryAdapter {
             "subject_id": self.subject_id,
             "profile_kinds": [SOUL_PROFILE_KIND],
         }))?;
-        let body = self.ok(self
-            .port
-            .get_profile(&self.principal, request)
-            .await)?;
+        let body = self.ok(self.port.get_profile(&self.principal, request).await)?;
         Ok(body["profiles"]
             .as_array()
             .into_iter()
@@ -789,11 +775,7 @@ impl MemoryAdapter {
             "space_id": self.port.space_id(),
             "candidate_id": candidate_id,
         }))?;
-        match self
-            .port
-            .get_candidate(&self.principal, request)
-            .await
-        {
+        match self.port.get_candidate(&self.principal, request).await {
             SpokeResult::Ok(body) => Ok(serde_json::to_value(&body)
                 .map_err(wire_err)?
                 .get("candidate")
@@ -823,11 +805,7 @@ impl MemoryAdapter {
         }))?;
         let issued_space = request.space_id.as_str().to_string();
         let issued_key = request.idempotency_key.as_str().to_string();
-        match self
-            .port
-            .dismiss_candidate(&self.principal, request)
-            .await
-        {
+        match self.port.dismiss_candidate(&self.principal, request).await {
             SpokeResult::Ok(receipt) => {
                 let body = serde_json::to_value(&receipt).map_err(wire_err)?;
                 dismiss_result_candidate_id(&body, &issued_space, &issued_key, candidate_id)?;
@@ -918,11 +896,7 @@ impl MemoryAdapter {
         }))?;
         let issued_space = request.space_id.as_str().to_string();
         let issued_key = request.idempotency_key.as_str().to_string();
-        match self
-            .port
-            .review_candidate(&self.principal, request)
-            .await
-        {
+        match self.port.review_candidate(&self.principal, request).await {
             SpokeResult::Ok(receipt) => {
                 let body = serde_json::to_value(&receipt).map_err(wire_err)?;
                 review_result_record_ids(&decision, &body, &issued_space, &issued_key)?;
@@ -973,10 +947,7 @@ impl MemoryAdapter {
             "subject_id": self.subject_id,
             "profile_kinds": [SOUL_PROFILE_KIND],
         }))?;
-        let body = self.ok(self
-            .port
-            .get_profile(&self.principal, request)
-            .await)?;
+        let body = self.ok(self.port.get_profile(&self.principal, request).await)?;
         Ok(body["profiles"]
             .as_array()
             .and_then(|profiles| profiles.first())
@@ -999,10 +970,7 @@ impl MemoryAdapter {
             "source_context_ids": [],
             "idempotency_key": idempotency_key,
         }))?;
-        self.ok(self
-            .port
-            .create_record(&self.principal, request)
-            .await)
+        self.ok(self.port.create_record(&self.principal, request).await)
             .map(|_| ())
     }
 
@@ -1027,10 +995,7 @@ impl MemoryAdapter {
             "content": content,
             "idempotency_key": idempotency_key,
         }))?;
-        self.ok(self
-            .port
-            .update_record(&self.principal, request)
-            .await)
+        self.ok(self.port.update_record(&self.principal, request).await)
             .map(|_| ())
     }
 
@@ -1050,10 +1015,7 @@ impl MemoryAdapter {
             "reason": "deleted through the creator memory CLI",
             "idempotency_key": idempotency_key,
         }))?;
-        self.ok(self
-            .port
-            .delete_record(&self.principal, request)
-            .await)
+        self.ok(self.port.delete_record(&self.principal, request).await)
             .map(|_| ())
     }
 
@@ -1099,10 +1061,7 @@ impl MemoryAdapter {
             "document": { "format": "markdown", "body": body },
             "idempotency_key": idempotency_key,
         }))?;
-        self.ok(self
-            .port
-            .update_profile(&self.principal, request)
-            .await)
+        self.ok(self.port.update_profile(&self.principal, request).await)
             .map(|_| ())
     }
 
@@ -1115,9 +1074,7 @@ impl MemoryAdapter {
     }
 
     /// Read the bearer's SOUL-narrative cache document and its revision.
-    pub(crate) async fn soul_narrative_document(
-        &self,
-    ) -> CoreResult<Option<(Value, Option<u64>)>> {
+    pub(crate) async fn soul_narrative_document(&self) -> CoreResult<Option<(Value, Option<u64>)>> {
         let request: spoke_schemas::MemoryProfileGetRequest = map_wire(json!({
             "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
@@ -1157,10 +1114,7 @@ impl MemoryAdapter {
             "document": { "format": "json", "body": body },
             "idempotency_key": key,
         }))?;
-        self.ok(self
-            .port
-            .update_profile(&self.principal, request)
-            .await)
+        self.ok(self.port.update_profile(&self.principal, request).await)
             .map(|_| ())
     }
 
@@ -1181,7 +1135,10 @@ impl MemoryAdapter {
             if let Some(map) = document.as_object_mut() {
                 update(map);
             }
-            match self.write_soul_narrative_document(&document, revision).await {
+            match self
+                .write_soul_narrative_document(&document, revision)
+                .await
+            {
                 Ok(()) => return Ok(()),
                 Err(error) if attempt == 0 && memory_conflict(&error) => {}
                 Err(error) => return Err(error),
@@ -1209,7 +1166,10 @@ impl MemoryAdapter {
         if !changed {
             return Ok(());
         }
-        match self.write_soul_narrative_document(&document, revision).await {
+        match self
+            .write_soul_narrative_document(&document, revision)
+            .await
+        {
             Err(error) if memory_conflict(&error) => {
                 let Some((mut document, revision)) = self.soul_narrative_document().await? else {
                     return Ok(());
@@ -1223,7 +1183,8 @@ impl MemoryAdapter {
                     }
                 }
                 if changed {
-                    self.write_soul_narrative_document(&document, revision).await?;
+                    self.write_soul_narrative_document(&document, revision)
+                        .await?;
                 }
                 Ok(())
             }
@@ -1237,11 +1198,7 @@ impl MemoryAdapter {
             "space_id": self.port.space_id(),
             "record_id": record_id,
         }))?;
-        match self
-            .port
-            .get_record(&self.principal, request)
-            .await
-        {
+        match self.port.get_record(&self.principal, request).await {
             SpokeResult::Ok(body) => Ok(serde_json::to_value(&body)
                 .map_err(wire_err)?
                 .get("record")
@@ -1269,7 +1226,8 @@ impl MemoryAdapter {
         if let Some(record) = self.record(fragment_id).await? {
             return Ok(Some(record));
         }
-        self.record(&character_fragment_record_id(fragment_id)).await
+        self.record(&character_fragment_record_id(fragment_id))
+            .await
     }
 
     /// §7.21 explicit placement change to shared, revision-checked, adopting a
@@ -1890,10 +1848,7 @@ impl CoreService {
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": format!("e4capture:{digest}"),
         }))?;
-        memory.ok(memory
-            .port
-            .capture(&memory.principal, capture)
-            .await)?;
+        memory.ok(memory.port.capture(&memory.principal, capture).await)?;
         map_wire(json!({ "success": true, "pending_id": pending_id }))
     }
 
@@ -2310,11 +2265,7 @@ impl CoreService {
             .map_err(map_local_db_error)?;
             tx.commit().await.map_err(sqlx_internal)?;
         }
-        if let SpokeResult::Reject(reject) = memory
-            .port
-            .capture(&memory.principal, capture)
-            .await
-        {
+        if let SpokeResult::Reject(reject) = memory.port.capture(&memory.principal, capture).await {
             return Err(memory.refuse(&reject));
         }
 
@@ -2323,7 +2274,6 @@ impl CoreService {
             "pending_id": pending_id,
         }))
     }
-
 
     #[allow(clippy::significant_drop_tightening)] // the guard deliberately spans the whole operation
     /// List one owned Character's pending reviews (retained read; any
@@ -2908,8 +2858,6 @@ fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     }
 }
 
-
-
 /// The one static refusal for a fragment-origin record whose required identity
 /// is missing: stored-state damage, never a caller-input verdict.
 fn damaged_character_fragment() -> CoreError {
@@ -3104,6 +3052,7 @@ impl CoreService {
 
     /// The retained refusal for a dismissal that found nothing to consume: an
     /// absent or already-consumed row is the `NotFound` it always was.
+    #[allow(clippy::unused_self)]
     fn pending_review_refusal(&self, pending_id: &str) -> CoreError {
         CoreError::NotFound {
             resource: format!("pending review '{pending_id}' not found"),
@@ -4701,10 +4650,7 @@ mod tests {
             "idempotency_key": "identity-foreign-capture",
         }))
         .unwrap();
-        let captured = memory
-            .port
-            .capture(&memory.principal, request)
-            .await;
+        let captured = memory.port.capture(&memory.principal, request).await;
         assert!(
             matches!(&captured, SpokeResult::Ok(_)),
             "the space grant must admit a foreign-subject capture"
@@ -4810,7 +4756,6 @@ mod tests {
         );
     }
 
-
     /// I-272 (fix round 3): the committed-receipt validation never echoes a
     /// peer-authored field back into the observable error. `SpaceId` admits
     /// any nonempty string, so a forged receipt can carry a private marker or
@@ -4866,7 +4811,6 @@ mod tests {
             "{branch}: peer newline escaped: {rendered:?}"
         );
     }
-
 
     /// §7.14 (I-000303): a committed dismissal receipt only proves THIS
     /// dismissal, and it is the gate `dismiss_native` passes before it releases

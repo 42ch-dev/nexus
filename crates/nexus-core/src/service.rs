@@ -205,8 +205,6 @@ pub struct CoreService {
     pub(crate) inner: Arc<CoreInner>,
 }
 
-
-
 impl CoreService {
     /// Open a [`CoreService`] against the active workspace state DB under
     /// `options.user_home`.
@@ -870,4 +868,3 @@ const fn interrupted_close_report() -> CoreCloseReport {
         reason: None,
     }
 }
-

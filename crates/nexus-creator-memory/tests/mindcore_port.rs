@@ -12,16 +12,14 @@ use async_trait::async_trait;
 use nexus_creator_memory::journal::EffectPublisher;
 use nexus_creator_memory::mindcore::{MindcoreMemoryPort, LOCAL_SPACE_ID};
 use nexus_creator_memory::MemoryError;
-use nexus_local_db::writer_protocol::{
-    open_admitted_pool, run_guarded_migrations, WriterMode,
-};
+use nexus_local_db::writer_protocol::{open_admitted_pool, run_guarded_migrations, WriterMode};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use spoke_operations::{MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
 use spoke_schemas::{
     MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryExportsCreateRequest,
-    MemoryProfileGetRequest, MemoryProfileUpdateRequest, Principal, MemoryRecordsCreateRequest,
-    MemoryRecordsListRequest, MemorySubjectsEnsureRequest,
+    MemoryProfileGetRequest, MemoryProfileUpdateRequest, MemoryRecordsCreateRequest,
+    MemoryRecordsListRequest, MemorySubjectsEnsureRequest, Principal,
 };
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -218,7 +216,9 @@ impl EffectPublisher for TogglePublisher {
 
     async fn recover(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
         if self.failing.load(Ordering::SeqCst) {
-            Err(MemoryError::Journal("simulated recovery failure".to_string()))
+            Err(MemoryError::Journal(
+                "simulated recovery failure".to_string(),
+            ))
         } else {
             Ok(())
         }
@@ -261,7 +261,10 @@ async fn c1_write_ops_borrow_the_guarded_transaction() {
         .fetch_one(&raw)
         .await
         .expect("raw read");
-    assert_eq!(records, 1, "create_record committed through the guarded pool");
+    assert_eq!(
+        records, 1,
+        "create_record committed through the guarded pool"
+    );
 
     let err = sqlx::query(
         "INSERT INTO memory_records (record_id, space_id, subject_id, kind, content_json, \
@@ -289,9 +292,10 @@ async fn c2_journal_staged_write_publishes_then_settles() {
         calls: Mutex::new(Vec::new()),
         pool: pool.clone(),
     });
-    let port = MindcoreMemoryPort::open_with_publisher(pool.clone(), CREATOR, publisher.clone(), true)
-        .await
-        .expect("open");
+    let port =
+        MindcoreMemoryPort::open_with_publisher(pool.clone(), CREATOR, publisher.clone(), true)
+            .await
+            .expect("open");
     let admin = admin();
     ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
 
@@ -324,12 +328,14 @@ async fn c2_journal_staged_write_publishes_then_settles() {
     assert_eq!(state, "applied");
     assert_eq!(targets, "[]");
 
-    let calls = publisher.calls.lock().expect("publisher lock");
-    let (_, effects) = calls
+    let staged = publisher
+        .calls
+        .lock()
+        .expect("publisher lock")
         .iter()
         .find(|(id, _)| id == &receipt_id)
-        .expect("publisher saw the review targets");
-    assert!(!effects.is_empty(), "review staged at least one file effect");
+        .is_some_and(|(_, effects)| !effects.is_empty());
+    assert!(staged, "review staged at least one file effect");
 
     let listed = ok(port.list_records(&admin, records_list_request()).await);
     let listed = serde_json::to_value(&listed).expect("records wire");
@@ -371,9 +377,7 @@ async fn c3_reopen_settles_an_interrupted_intent() {
     let reopened = MindcoreMemoryPort::open(pool, CREATOR, file_root, true)
         .await
         .expect("reopen");
-    let listed = ok(reopened
-        .list_records(&admin, records_list_request())
-        .await);
+    let listed = ok(reopened.list_records(&admin, records_list_request()).await);
     let listed = serde_json::to_value(&listed).expect("records wire");
     assert!(
         listed.to_string().contains(TEXT),
@@ -384,6 +388,7 @@ async fn c3_reopen_settles_an_interrupted_intent() {
 /// C4: the ten shared memory tables carry exactly the mindcore 0.4.0 column
 /// list (including `extensions_json`) on a Nexus-migrated database.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn c4_schema_parity_for_shared_memory_tables() {
     let tmp = TempDir::new().unwrap();
     let (_db_path, pool) = guarded_pool(&tmp).await;
@@ -564,9 +569,10 @@ async fn c4_schema_parity_for_shared_memory_tables() {
 async fn c5_transfer_ops_refuse_without_writing() {
     let tmp = TempDir::new().unwrap();
     let (_db_path, pool) = guarded_pool(&tmp).await;
-    let port = MindcoreMemoryPort::open(pool.clone(), CREATOR, tmp.path().join("memory-store"), true)
-        .await
-        .expect("open");
+    let port =
+        MindcoreMemoryPort::open(pool.clone(), CREATOR, tmp.path().join("memory-store"), true)
+            .await
+            .expect("open");
     let request: MemoryExportsCreateRequest =
         dto(json!({ "space_id": LOCAL_SPACE_ID, "idempotency_key": "k-export" }));
     let refused = reject(port.create_export(&admin(), request).await);
@@ -591,10 +597,9 @@ async fn w3_transient_publish_failure_recovers_on_next_op() {
     let publisher = Arc::new(FailOncePublisher {
         failed: AtomicBool::new(false),
     });
-    let port =
-        MindcoreMemoryPort::open_with_publisher(pool, CREATOR, publisher, true)
-            .await
-            .expect("open");
+    let port = MindcoreMemoryPort::open_with_publisher(pool, CREATOR, publisher, true)
+        .await
+        .expect("open");
     let admin = admin();
     ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
 
@@ -628,14 +633,10 @@ async fn recovery_continues_until_no_unsettled_intents_remain() {
     let publisher = Arc::new(TogglePublisher {
         failing: AtomicBool::new(true),
     });
-    let port = MindcoreMemoryPort::open_with_publisher(
-        pool.clone(),
-        CREATOR,
-        publisher.clone(),
-        true,
-    )
-    .await
-    .expect("open");
+    let port =
+        MindcoreMemoryPort::open_with_publisher(pool.clone(), CREATOR, publisher.clone(), true)
+            .await
+            .expect("open");
     let admin = admin();
     ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
 
@@ -643,8 +644,11 @@ async fn recovery_continues_until_no_unsettled_intents_remain() {
     for index in 0..total {
         let key = format!("k-many-{index}");
         let refused = reject(
-            port.create_record(&admin, create_record_request(&key, &format!("{TEXT} {index}")))
-                .await,
+            port.create_record(
+                &admin,
+                create_record_request(&key, &format!("{TEXT} {index}")),
+            )
+            .await,
         );
         assert_eq!(refused.code, SpokeRejectCode::OutcomeUncertain);
     }
@@ -748,7 +752,11 @@ async fn s1_read_only_port_refuses_writes() {
             .await,
     );
     assert_eq!(refused.code, SpokeRejectCode::NotAuthorized);
-    assert!(refused.message.contains("read-only"), "got {}", refused.message);
+    assert!(
+        refused.message.contains("read-only"),
+        "got {}",
+        refused.message
+    );
 }
 
 /// C6: the adapter never constructs a pool, opens its own store or migrates.

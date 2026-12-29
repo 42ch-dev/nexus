@@ -114,7 +114,7 @@ impl CreatorCapabilityStore {
         "default".to_string()
     }
 
-    /// Open the MindCore memory port for one Creator workspace; a read-only
+    /// Open the `MindCore` memory port for one Creator workspace; a read-only
     /// open provisions nothing and runs no journal recovery.
     async fn open_port(
         &self,
@@ -126,7 +126,10 @@ impl CreatorCapabilityStore {
             .connect_options()
             .get_filename()
             .parent()
-            .map_or_else(|| std::path::PathBuf::from("."), std::path::Path::to_path_buf)
+            .map_or_else(
+                || std::path::PathBuf::from("."),
+                std::path::Path::to_path_buf,
+            )
             .join(nexus_creator_memory::journal::FILES_DIR);
         let port = MindcoreMemoryPort::open(self.pool.as_ref().clone(), creator_id, root, writable)
             .await
@@ -139,7 +142,7 @@ impl CreatorCapabilityStore {
         Ok((port, principal))
     }
 
-    /// Open the writable MindCore memory port for one Creator workspace and
+    /// Open the writable `MindCore` memory port for one Creator workspace and
     /// ensure its subject before a write.
     async fn memory_port(
         &self,

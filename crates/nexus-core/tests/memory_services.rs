@@ -35,7 +35,6 @@ use nexus_creator_memory::soul_narrative::{
     SoulNarrativeDraft, SoulNarrativeSynthesisInput, SoulNarrativeSynthesizer,
 };
 use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
-use nexus_local_db::writer_protocol::init_guarded_pool;
 use nexus_local_db::{
     create_character_with_initial_binding, ensure_creator_row, CreateCharacterParams,
 };
@@ -117,38 +116,6 @@ async fn seed_env() -> Env {
         db_path,
         character_id,
         binding_id,
-    }
-}
-
-/// Materialize only the workspace shell and an **empty** state database: the
-/// pre-provider lifecycle a read-only core can open before any writer has
-/// migrated or provisioned it (fix round 3, finding F2).
-fn seed_unprovisioned_env() -> Env {
-    let tmp = TempDir::new().unwrap();
-    let user_home = tmp.path().to_path_buf();
-    let nexus_home = user_home.join(".nexus42");
-    std::fs::create_dir_all(&nexus_home).unwrap();
-    std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
-        &user_home, CREATOR, "default",
-    ))
-    .unwrap();
-    std::fs::write(
-        nexus_home.join("config.toml"),
-        format!(
-            "active_creator_id = \"{CREATOR}\"\n\
-             [active_workspace_slug_by_creator]\n\
-             \"{CREATOR}\" = \"default\""
-        ),
-    )
-    .unwrap();
-    let db_path = nexus_home_layout::workspace_state_db_path(&user_home, CREATOR, "default");
-    std::fs::write(&db_path, b"").unwrap();
-    Env {
-        _tmp: tmp,
-        user_home,
-        db_path,
-        character_id: String::new(),
-        binding_id: String::new(),
     }
 }
 
@@ -1550,11 +1517,7 @@ async fn retained_character_review_batch_is_bounded_and_reports_remaining() {
 
     for i in 0..TOTAL {
         let pending_id = format!("cpending_{i:03}");
-        let mut body = json_capture(
-            &pending_id,
-            None,
-            &format!("2026-01-01T00:{i:02}:00Z"),
-        );
+        let mut body = json_capture(&pending_id, None, &format!("2026-01-01T00:{i:02}:00Z"));
         body["raw_digest"] = serde_json::json!("tiny");
         core.capture_character_pending_review(&principal, chr.clone(), dto(body))
             .await
@@ -1757,9 +1720,6 @@ fn transition_request(
 }
 
 mod legacy {
-    pub const CREATOR_KIND_NS: &str = "nexus_creator";
-    pub const CHARACTER_KIND_NS: &str = "nexus_character";
-
     pub fn creator_subject_id(creator_id: &str) -> String {
         format!("sbj_legacy_creator_{creator_id}")
     }
@@ -1943,12 +1903,8 @@ async fn character_dismissal_consumes_the_captured_row() {
     )
     .await
     .expect("binding-local capture");
-    let candidate_id = candidate_id_by_pending(
-        &env,
-        &legacy::character_subject_id(&chr),
-        "pend_char_adopt",
-    )
-    .await;
+    let candidate_id =
+        candidate_id_by_pending(&env, &legacy::character_subject_id(&chr), "pend_char_adopt").await;
 
     core.delete_character_pending_review(&principal, chr.clone(), "pend_char_adopt".to_string())
         .await
@@ -2201,14 +2157,8 @@ async fn pending_pages_keep_sub_second_order_opposite_to_ids() {
 async fn pending_mixed_timestamp_formats_keep_the_legacy_text_order() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    seed_creator_pending_provider_row(
-        &core,
-        &principal,
-        "pending_a",
-        None,
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
+    seed_creator_pending_provider_row(&core, &principal, "pending_a", None, "2026-01-01T00:00:00Z")
+        .await;
     seed_creator_pending_provider_row(
         &core,
         &principal,
@@ -2374,8 +2324,7 @@ async fn creator_dismissal_between_check_and_classification_is_reverified() {
     )
     .await;
     let candidate_id =
-        candidate_id_by_pending(&env, &legacy::creator_subject_id(CREATOR), "pending_window")
-            .await;
+        candidate_id_by_pending(&env, &legacy::creator_subject_id(CREATOR), "pending_window").await;
 
     let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterFetchCheck);
     let drain_task = tokio::spawn({
@@ -2515,7 +2464,11 @@ async fn seed_mind_projection_fixtures(env: &Env, other_binding: &str) -> (Strin
         ),
     ] {
         let sources: Vec<&str> = binding.into_iter().collect();
-        let visibility = if binding.is_some() { "context" } else { "shared" };
+        let visibility = if binding.is_some() {
+            "context"
+        } else {
+            "shared"
+        };
         seed_provider_fact(
             &pool,
             &subject,
@@ -3301,4 +3254,3 @@ async fn character_capture_is_one_provider_write_served_by_every_reader() {
         "the review saw the capture"
     );
 }
-

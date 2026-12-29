@@ -85,7 +85,6 @@ impl CoreHomeService {
         &self.user_home
     }
 
-
     /// Register a persistent local creator in the global identity store
     /// (`<nexus_home>/state.db`) and select it as the active creator.
     ///

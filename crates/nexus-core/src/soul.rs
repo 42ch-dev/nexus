@@ -857,7 +857,7 @@ impl CoreCharacterMind {
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     #[must_use]
-    pub fn local_for_test(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
+    pub const fn local_for_test(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
         Self::new(pool, memory)
     }
 
@@ -1073,13 +1073,8 @@ impl CoreService {
 
         let ctx = MemoryPipelineCtx::creator(principal.creator_id(), world_id);
         let memory = self.creator_memory(principal).await?;
-        let outcome = reflect_bearer_soul(
-            &memory,
-            &ctx,
-            request.force_regenerate,
-            synthesizer,
-        )
-        .await?;
+        let outcome =
+            reflect_bearer_soul(&memory, &ctx, request.force_regenerate, synthesizer).await?;
         drop(ctx);
         Ok(creator_reflect_wire(
             principal.creator_id().to_string(),

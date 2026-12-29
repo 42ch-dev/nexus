@@ -24,7 +24,31 @@ use mindcore_sqlite::SqliteMemoryRepository;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
 use spoke_operations::{MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
-use spoke_schemas::*;
+use spoke_schemas::{
+    MemoryCandidatesDismissRequest, MemoryCandidatesDismissResponse, MemoryCandidatesGetRequest,
+    MemoryCandidatesGetResponse, MemoryCandidatesListRequest, MemoryCandidatesListResponse,
+    MemoryCandidatesReviewRequest, MemoryCandidatesReviewResponse, MemoryCaptureRequest,
+    MemoryCaptureResponse, MemoryDescribeRequest, MemoryDescribeResponse,
+    MemoryExportsCreateRequest, MemoryExportsCreateResponse, MemoryExportsGetRequest,
+    MemoryExportsGetResponse, MemoryGrantsGrantRequest, MemoryGrantsGrantResponse,
+    MemoryGrantsListRequest, MemoryGrantsListResponse, MemoryGrantsRevokeRequest,
+    MemoryGrantsRevokeResponse, MemoryImportsActivateRequest, MemoryImportsActivateResponse,
+    MemoryImportsDiscardRequest, MemoryImportsDiscardResponse, MemoryImportsStageRequest,
+    MemoryImportsStageResponse, MemoryProfileGetRequest, MemoryProfileGetResponse,
+    MemoryProfileUpdateRequest, MemoryProfileUpdateResponse, MemoryRecallRequest,
+    MemoryRecallResponse, MemoryReceiptsGetRequest, MemoryReceiptsGetResponse,
+    MemoryRecordsCreateRequest, MemoryRecordsCreateResponse, MemoryRecordsDeleteRequest,
+    MemoryRecordsDeleteResponse, MemoryRecordsGetRequest, MemoryRecordsGetResponse,
+    MemoryRecordsListRequest, MemoryRecordsListResponse, MemoryRecordsPromoteRequest,
+    MemoryRecordsPromoteResponse, MemoryRecordsUpdateRequest, MemoryRecordsUpdateResponse,
+    MemoryReflectionsGenerateRequest, MemoryReflectionsGenerateResponse,
+    MemoryReflectionsListRequest, MemoryReflectionsListResponse, MemoryReflectionsStateRequest,
+    MemoryReflectionsStateResponse, MemorySpacesCreateRequest, MemorySpacesCreateResponse,
+    MemorySpacesFreezeRequest, MemorySpacesFreezeResponse, MemorySpacesListRequest,
+    MemorySpacesListResponse, MemorySpacesUnfreezeRequest, MemorySpacesUnfreezeResponse,
+    MemorySubjectsEnsureRequest, MemorySubjectsEnsureResponse, MemorySubjectsFenceRequest,
+    MemorySubjectsFenceResponse, MemorySubjectsGetRequest, MemorySubjectsGetResponse, Principal,
+};
 use sqlx::SqlitePool;
 
 use crate::errors::MemoryError;
@@ -66,7 +90,7 @@ fn read_only(op: &'static str) -> SpokeReject {
     }
 }
 
-fn internal(message: String) -> SpokeReject {
+const fn internal(message: String) -> SpokeReject {
     SpokeReject {
         code: SpokeRejectCode::InternalError,
         message,
@@ -74,7 +98,7 @@ fn internal(message: String) -> SpokeReject {
     }
 }
 
-fn uncertain(message: String) -> SpokeReject {
+const fn uncertain(message: String) -> SpokeReject {
     SpokeReject {
         code: SpokeRejectCode::OutcomeUncertain,
         message,
@@ -153,10 +177,7 @@ macro_rules! port_write {
         let raw = match serde_json::to_value(&$request) {
             Ok(raw) => raw,
             Err(error) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{}: encode request: {error}",
-                    $op
-                )));
+                return SpokeResult::Reject(internal(format!("{}: encode request: {error}", $op)));
             }
         };
         let stage = $self.adapter.$method(&mut tx, $principal, raw).await;
@@ -178,10 +199,7 @@ macro_rules! port_read {
         let raw = match serde_json::to_value(&$request) {
             Ok(raw) => raw,
             Err(error) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{}: encode request: {error}",
-                    $op
-                )));
+                return SpokeResult::Reject(internal(format!("{}: encode request: {error}", $op)));
             }
         };
         let stage = $self.adapter.$method(&mut tx, $principal, raw).await;
@@ -195,6 +213,10 @@ impl MindcoreMemoryPort {
     ///
     /// `pool` must come from `nexus_local_db::open_pool` / `open_guarded_pool`
     /// (or an admitted pool); this constructor never builds one.
+    ///
+    /// # Errors
+    /// The error from provisioning the local space and grant, or from the
+    /// initial journal recovery pass.
     pub async fn open(
         pool: SqlitePool,
         creator_id: &str,
@@ -206,6 +228,10 @@ impl MindcoreMemoryPort {
     }
 
     /// As [`Self::open`] with an explicit effect publisher.
+    ///
+    /// # Errors
+    /// The error from provisioning the local space and grant, or from the
+    /// initial journal recovery pass.
     pub async fn open_with_publisher(
         pool: SqlitePool,
         creator_id: &str,
@@ -229,7 +255,7 @@ impl MindcoreMemoryPort {
 
     /// The space this port serves.
     #[must_use]
-    pub fn space_id(&self) -> &str {
+    pub const fn space_id(&self) -> &str {
         LOCAL_SPACE_ID
     }
 
@@ -241,7 +267,7 @@ impl MindcoreMemoryPort {
 
     /// The advertised §7.0.7 page bound.
     #[must_use]
-    pub fn page_size(&self) -> NonZeroU64 {
+    pub const fn page_size(&self) -> NonZeroU64 {
         MAX_PAGE_SIZE_BOUND
     }
 
@@ -322,11 +348,18 @@ impl MindcoreMemoryPort {
 
     /// `memory_provider_meta` key of one record's promotion-retry row.
     fn soul_invalidation_key(&self, record_id: &str) -> String {
-        format!("{SOUL_INVALIDATION_KEY_PREFIX}:{}:{record_id}", self.space_id())
+        format!(
+            "{SOUL_INVALIDATION_KEY_PREFIX}:{}:{record_id}",
+            self.space_id()
+        )
     }
 
     /// Remember the binding a committed promotion must invalidate, so a retry
     /// after an interrupted invalidation still clears that scope (R4-F3).
+    ///
+    /// # Errors
+    /// The error from starting the write transaction, writing the metadata row,
+    /// or committing it.
     pub async fn record_soul_invalidation(
         &self,
         record_id: &str,
@@ -354,17 +387,19 @@ impl MindcoreMemoryPort {
     }
 
     /// The binding an interrupted promotion invalidation still owes, if any.
+    ///
+    /// # Errors
+    /// The error from starting the read transaction or reading the metadata row.
     pub async fn soul_invalidation_binding(
         &self,
         record_id: &str,
     ) -> Result<Option<String>, MemoryError> {
         let key = self.soul_invalidation_key(record_id);
         let space = SpaceId::new(LOCAL_SPACE_ID);
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| MemoryError::Journal(format!("soul invalidation read: {error}")))?;
+        let mut tx =
+            self.pool.begin().await.map_err(|error| {
+                MemoryError::Journal(format!("soul invalidation read: {error}"))
+            })?;
         let row = SqliteMemoryRepository
             .provider_meta(&mut tx, &space, &key)
             .await
@@ -373,6 +408,10 @@ impl MindcoreMemoryPort {
     }
 
     /// Clear the promotion-retry row once its invalidation ran.
+    ///
+    /// # Errors
+    /// The error from starting the write transaction, deleting the metadata row,
+    /// or committing it.
     pub async fn clear_soul_invalidation(&self, record_id: &str) -> Result<(), MemoryError> {
         let key = self.soul_invalidation_key(record_id);
         let space = SpaceId::new(LOCAL_SPACE_ID);
@@ -389,11 +428,7 @@ impl MindcoreMemoryPort {
     }
 
     /// Replace one unsettled intent's lifecycle state under its observed state.
-    async fn set_intent_state(
-        &self,
-        intent: &MemoryJournalRow,
-        state: &str,
-    ) -> Result<(), String> {
+    async fn set_intent_state(&self, intent: &MemoryJournalRow, state: &str) -> Result<(), String> {
         let mut row = intent.clone();
         row.state = state.to_string();
         row.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
@@ -438,6 +473,7 @@ impl MindcoreMemoryPort {
     /// starve the tail. Quarantined intents are terminal and skipped; a
     /// quarantining or failing target records its state and is retried or
     /// skipped on a later pass. Returns whether work remains unsettled.
+    #[allow(clippy::too_many_lines)]
     async fn recover_journal(&self) -> bool {
         let space = SpaceId::new(LOCAL_SPACE_ID.to_string());
         let repository = SqliteMemoryRepository;
@@ -622,6 +658,7 @@ impl MindcoreMemoryPort {
 
     /// [`Self::staged`] with an optional predecessor digest patched into any
     /// profile effect mindcore emitted without one.
+    #[allow(clippy::too_many_lines)]
     async fn staged_with_prior<T: DeserializeOwned>(
         &self,
         op: &'static str,
@@ -643,9 +680,7 @@ impl MindcoreMemoryPort {
                 (space, receipt_id)
             }
             SpokeResult::Ok(MemoryStage::ReflectionPending(_)) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{op}: unexpected reflection lease"
-                )));
+                return SpokeResult::Reject(internal(format!("{op}: unexpected reflection lease")));
             }
         };
         let mut intent = match SqliteMemoryRepository
@@ -671,11 +706,7 @@ impl MindcoreMemoryPort {
                     .get("path")
                     .and_then(Value::as_str)
                     .is_some_and(|path| path.starts_with("profiles/"));
-                if is_profile
-                    && effect
-                        .get("prior")
-                        .is_none_or(Value::is_null)
-                {
+                if is_profile && effect.get("prior").is_none_or(Value::is_null) {
                     if let Some(object) = effect.as_object_mut() {
                         object.insert("prior".to_string(), Value::String(prior.clone()));
                         patched = true;
@@ -711,9 +742,7 @@ impl MindcoreMemoryPort {
         if let Err(error) = self.publisher.publish(&receipt_id, &effects).await {
             tracing::warn!(%receipt_id, %error, "memory file publication failed");
             self.recovery_needed.store(true, Ordering::Release);
-            return SpokeResult::Reject(uncertain(format!(
-                "{op}: publication failed: {error}"
-            )));
+            return SpokeResult::Reject(uncertain(format!("{op}: publication failed: {error}")));
         }
         let mut tx2 = match nexus_local_db::begin_immediate(&self.pool).await {
             Ok(tx2) => tx2,
@@ -724,7 +753,11 @@ impl MindcoreMemoryPort {
                 )));
             }
         };
-        let body = match self.adapter.settle_journal(&mut tx2, &space, &receipt_id).await {
+        let body = match self
+            .adapter
+            .settle_journal(&mut tx2, &space, &receipt_id)
+            .await
+        {
             SpokeResult::Ok(body) => body,
             SpokeResult::Reject(reject) => {
                 self.recovery_needed.store(true, Ordering::Release);
@@ -733,9 +766,7 @@ impl MindcoreMemoryPort {
         };
         if let Err(error) = tx2.commit().await {
             self.recovery_needed.store(true, Ordering::Release);
-            return SpokeResult::Reject(uncertain(format!(
-                "{op}: settle commit failed: {error}"
-            )));
+            return SpokeResult::Reject(uncertain(format!("{op}: settle commit failed: {error}")));
         }
         decode(body, op)
     }
@@ -764,7 +795,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesCreateRequest,
     ) -> SpokeResult<MemorySpacesCreateResponse> {
-        port_write!(self, "memory.spaces.create", create_space, principal, request)
+        port_write!(
+            self,
+            "memory.spaces.create",
+            create_space,
+            principal,
+            request
+        )
     }
 
     async fn freeze_space(
@@ -772,7 +809,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesFreezeRequest,
     ) -> SpokeResult<MemorySpacesFreezeResponse> {
-        port_write!(self, "memory.spaces.freeze", freeze_space, principal, request)
+        port_write!(
+            self,
+            "memory.spaces.freeze",
+            freeze_space,
+            principal,
+            request
+        )
     }
 
     async fn unfreeze_space(
@@ -780,7 +823,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesUnfreezeRequest,
     ) -> SpokeResult<MemorySpacesUnfreezeResponse> {
-        port_write!(self, "memory.spaces.unfreeze", unfreeze_space, principal, request)
+        port_write!(
+            self,
+            "memory.spaces.unfreeze",
+            unfreeze_space,
+            principal,
+            request
+        )
     }
 
     async fn ensure_subject(
@@ -788,7 +837,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySubjectsEnsureRequest,
     ) -> SpokeResult<MemorySubjectsEnsureResponse> {
-        port_write!(self, "memory.subjects.ensure", ensure_subject, principal, request)
+        port_write!(
+            self,
+            "memory.subjects.ensure",
+            ensure_subject,
+            principal,
+            request
+        )
     }
 
     async fn get_subject(
@@ -804,7 +859,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySubjectsFenceRequest,
     ) -> SpokeResult<MemorySubjectsFenceResponse> {
-        port_write!(self, "memory.subjects.fence", fence_subject, principal, request)
+        port_write!(
+            self,
+            "memory.subjects.fence",
+            fence_subject,
+            principal,
+            request
+        )
     }
 
     async fn list_grants(
@@ -828,7 +889,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryGrantsRevokeRequest,
     ) -> SpokeResult<MemoryGrantsRevokeResponse> {
-        port_write!(self, "memory.grants.revoke", revoke_grant, principal, request)
+        port_write!(
+            self,
+            "memory.grants.revoke",
+            revoke_grant,
+            principal,
+            request
+        )
     }
 
     async fn capture(
@@ -844,7 +911,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesListRequest,
     ) -> SpokeResult<MemoryCandidatesListResponse> {
-        port_read!(self, "memory.candidates.list", list_candidates, principal, request)
+        port_read!(
+            self,
+            "memory.candidates.list",
+            list_candidates,
+            principal,
+            request
+        )
     }
 
     async fn get_candidate(
@@ -852,7 +925,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesGetRequest,
     ) -> SpokeResult<MemoryCandidatesGetResponse> {
-        port_read!(self, "memory.candidates.get", get_candidate, principal, request)
+        port_read!(
+            self,
+            "memory.candidates.get",
+            get_candidate,
+            principal,
+            request
+        )
     }
 
     async fn dismiss_candidate(
@@ -860,7 +939,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesDismissRequest,
     ) -> SpokeResult<MemoryCandidatesDismissResponse> {
-        port_write!(self, "memory.candidates.dismiss", dismiss_candidate, principal, request)
+        port_write!(
+            self,
+            "memory.candidates.dismiss",
+            dismiss_candidate,
+            principal,
+            request
+        )
     }
 
     async fn review_candidate(
@@ -868,7 +953,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesReviewRequest,
     ) -> SpokeResult<MemoryCandidatesReviewResponse> {
-        port_write!(self, "memory.candidates.review", review_candidate, principal, request)
+        port_write!(
+            self,
+            "memory.candidates.review",
+            review_candidate,
+            principal,
+            request
+        )
     }
 
     async fn create_record(
@@ -876,7 +967,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsCreateRequest,
     ) -> SpokeResult<MemoryRecordsCreateResponse> {
-        port_write!(self, "memory.records.create", create_record, principal, request)
+        port_write!(
+            self,
+            "memory.records.create",
+            create_record,
+            principal,
+            request
+        )
     }
 
     async fn get_record(
@@ -892,7 +989,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsUpdateRequest,
     ) -> SpokeResult<MemoryRecordsUpdateResponse> {
-        port_write!(self, "memory.records.update", update_record, principal, request)
+        port_write!(
+            self,
+            "memory.records.update",
+            update_record,
+            principal,
+            request
+        )
     }
 
     async fn delete_record(
@@ -900,7 +1003,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsDeleteRequest,
     ) -> SpokeResult<MemoryRecordsDeleteResponse> {
-        port_write!(self, "memory.records.delete", delete_record, principal, request)
+        port_write!(
+            self,
+            "memory.records.delete",
+            delete_record,
+            principal,
+            request
+        )
     }
 
     async fn list_records(
@@ -908,7 +1017,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsListRequest,
     ) -> SpokeResult<MemoryRecordsListResponse> {
-        port_read!(self, "memory.records.list", list_records, principal, request)
+        port_read!(
+            self,
+            "memory.records.list",
+            list_records,
+            principal,
+            request
+        )
     }
 
     async fn promote_record(
@@ -916,7 +1031,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsPromoteRequest,
     ) -> SpokeResult<MemoryRecordsPromoteResponse> {
-        port_write!(self, "memory.records.promote", promote_record, principal, request)
+        port_write!(
+            self,
+            "memory.records.promote",
+            promote_record,
+            principal,
+            request
+        )
     }
 
     async fn recall(
@@ -952,9 +1073,7 @@ impl MemoryPort for MindcoreMemoryPort {
         let raw = match serde_json::to_value(&request) {
             Ok(raw) => raw,
             Err(error) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{op}: encode request: {error}"
-                )));
+                return SpokeResult::Reject(internal(format!("{op}: encode request: {error}")));
             }
         };
         let space = SpaceId::new(request.space_id.to_string());
@@ -991,7 +1110,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryReflectionsStateRequest,
     ) -> SpokeResult<MemoryReflectionsStateResponse> {
-        port_read!(self, "memory.reflections.state", get_reflection_state, principal, request)
+        port_read!(
+            self,
+            "memory.reflections.state",
+            get_reflection_state,
+            principal,
+            request
+        )
     }
 
     async fn list_reflections(
@@ -999,7 +1124,13 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryReflectionsListRequest,
     ) -> SpokeResult<MemoryReflectionsListResponse> {
-        port_read!(self, "memory.reflections.list", list_reflections, principal, request)
+        port_read!(
+            self,
+            "memory.reflections.list",
+            list_reflections,
+            principal,
+            request
+        )
     }
 
     async fn generate_reflection(
@@ -1019,12 +1150,13 @@ impl MemoryPort for MindcoreMemoryPort {
         let raw = match serde_json::to_value(&request) {
             Ok(raw) => raw,
             Err(error) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{op}: encode request: {error}"
-                )));
+                return SpokeResult::Reject(internal(format!("{op}: encode request: {error}")));
             }
         };
-        let stage = self.adapter.generate_reflection(&mut tx, principal, raw).await;
+        let stage = self
+            .adapter
+            .generate_reflection(&mut tx, principal, raw)
+            .await;
         let work = match stage {
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
             SpokeResult::Ok(MemoryStage::Ready(body)) => {
@@ -1037,9 +1169,7 @@ impl MemoryPort for MindcoreMemoryPort {
             }
             SpokeResult::Ok(MemoryStage::ReflectionPending(work)) => work,
             SpokeResult::Ok(MemoryStage::JournalPending { .. }) => {
-                return SpokeResult::Reject(internal(format!(
-                    "{op}: unexpected journal stage"
-                )));
+                return SpokeResult::Reject(internal(format!("{op}: unexpected journal stage")));
             }
         };
         if let Err(error) = tx.commit().await {

@@ -114,21 +114,6 @@ async fn db_pool(env: &Env) -> SqlitePool {
     common::plain_pool(&db_path).await
 }
 
-/// One provider candidate row as the store holds it: `(status, capture
-/// context)`.
-async fn provider_candidate(
-    pool: &SqlitePool,
-    candidate_id: &str,
-) -> Option<(String, Option<String>)> {
-    sqlx::query_as(
-        "SELECT status, capture_context_id FROM memory_candidates WHERE candidate_id = ?",
-    )
-    .bind(candidate_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-}
-
 /// `(kind, content)` of one provider record.
 async fn provider_record(
     pool: &SqlitePool,
@@ -408,13 +393,12 @@ async fn creator_promote_writes_a_provider_record_and_leaves_the_legacy_queue_al
     assert_eq!(reviewed.has_more, Some(false));
 
     let pool = db_pool(&env).await;
-    let status: Option<String> = sqlx::query_scalar(
-        "SELECT status FROM memory_candidates WHERE subject_id = ? LIMIT 1",
-    )
-    .bind(legacy_creator_subject_id(CREATOR))
-    .fetch_optional(&pool)
-    .await
-    .unwrap();
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM memory_candidates WHERE subject_id = ? LIMIT 1")
+            .bind(legacy_creator_subject_id(CREATOR))
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         status,
         Some("consumed".to_string()),
@@ -547,55 +531,6 @@ async fn record_placement(
     .unwrap()
 }
 
-/// One `fact` Character fragment of the Character, placed in a binding context,
-/// carrying the provenance the caller chose.
-///
-/// The provider records `source_context_ids` verbatim and independently of the
-/// placement (`memory_provider/mod.rs` capture/review), so a valid fragment may
-/// name no source context at all or name another context first.
-///
-/// The record carries the session identity every real fragment producer writes
-/// (review `fragment_decision`, the legacy bridge's `FAMILY_CHARACTER_FRAGMENTS`
-/// block) because the retained `CharacterMemoryFragmentInfo` requires it: a
-/// `fact` without it is a provider-native record, not a Nexus Character
-/// fragment, and promotion refuses it before any provider mutation.
-async fn seed_fragment_record(
-    env: &Env,
-    character_id: &str,
-    record_id: &str,
-    placement_context: &str,
-    source_context_ids: &[&str],
-) {
-    let pool = db_pool(env).await;
-    sqlx::query(
-        "INSERT INTO memory_records \
-         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
-          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
-          revision, created_at, updated_at) \
-         VALUES (?, 'spc_local_default', ?, 'fact', \
-                 '{\"text\":\"a durable fact\",\"structured\":{\"nexus_legacy\":\
-                   {\"session_id\":\"sess_seed_fragment\"}}}', \
-                 'context', ?, ?, NULL, NULL, NULL, 1, \
-                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-    )
-    .bind(record_id)
-    .bind(legacy_character_subject_id(character_id))
-    .bind(placement_context)
-    .bind(
-        serde_json::to_string(&serde_json::json!({
-            "source_context_ids": source_context_ids,
-            "anchors": [],
-            "captured_by": "test",
-            "captured_at": "2026-01-01T00:00:00Z",
-        }))
-        .unwrap(),
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
 /// R4-F1: the fragment DTO serves a projected legacy row's own `fragment_id`,
 /// so promotion resolves that id through the bridge's deterministic external id
 /// when the raw id names no provider record.
@@ -639,12 +574,7 @@ async fn promotion_resolves_a_legacy_fragment_id_through_the_bridge_id() {
     pool.close().await;
 
     let promoted = core
-        .promote_character_fragment(
-            &principal,
-            character_id.clone(),
-            fragment_id.to_string(),
-            0,
-        )
+        .promote_character_fragment(&principal, character_id.clone(), fragment_id.to_string(), 0)
         .await
         .expect("the legacy fragment id resolves through the bridge id");
     assert_eq!(promoted.fragment.fragment_id.as_str(), fragment_id);
@@ -861,7 +791,13 @@ async fn soul_narrative_invalidation_does_not_collide_across_characters() {
         .await
         .expect("review");
         let fragment = core
-            .list_character_memory_fragments(&principal, character.clone(), Some(binding.clone()), 50, 0)
+            .list_character_memory_fragments(
+                &principal,
+                character.clone(),
+                Some(binding.clone()),
+                50,
+                0,
+            )
             .await
             .expect("list binding fragments")
             .fragments[0]
@@ -883,7 +819,9 @@ async fn soul_narrative_invalidation_does_not_collide_across_characters() {
         "the first Character's cache is invalidated"
     );
     assert!(
-        soul_narrative_scopes(&env, &other_character).await.is_empty(),
+        soul_narrative_scopes(&env, &other_character)
+            .await
+            .is_empty(),
         "the second Character's cache is invalidated too"
     );
 }
@@ -946,7 +884,11 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
     seed_soul_narrative_cache(
         &env,
         &character_id,
-        &[None, Some(binding_id.as_str()), Some(unrelated_binding.as_str())],
+        &[
+            None,
+            Some(binding_id.as_str()),
+            Some(unrelated_binding.as_str()),
+        ],
     )
     .await;
     let mut stale = vec![
@@ -1007,5 +949,3 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
         "one consistent state after the retry"
     );
 }
-
-

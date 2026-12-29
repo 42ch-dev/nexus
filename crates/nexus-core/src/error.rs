@@ -133,7 +133,6 @@ pub enum CoreError {
     WorkspaceConflict(String),
 }
 
-
 /// Structured outline-canvas OCC conflict payload (HTTP 409 at the adapter).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutlineConflictError {

@@ -47,12 +47,11 @@ fn fragment_digest(marker: &str) -> String {
 /// Count the stored pending-review candidates on the released workspace DB.
 async fn pending_row_count(actor: &DirectActor) -> i64 {
     let pool = actor.read_only_pool().await;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("count pending candidates");
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'")
+            .fetch_one(&pool)
+            .await
+            .expect("count pending candidates");
     pool.close().await;
     count
 }
