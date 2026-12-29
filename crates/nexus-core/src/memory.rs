@@ -74,6 +74,8 @@ pub(crate) const CHARACTER_KIND_NS: &str = "nexus_character";
 const RUN_PENDING_ID_PREFIX: &str = "run_";
 /// Legacy source family of a Creator long-term memory record.
 const FAMILY_MEMORY_LONG_TERM: &str = "memory_long_term";
+/// Legacy source family of a Character memory fragment record.
+const FAMILY_CHARACTER_FRAGMENTS: &str = "character_memory_fragments";
 const LEGACY_ID_PREFIX: &str = "lgc";
 const LEGACY_HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
 
@@ -138,6 +140,13 @@ fn external_id(family: &str, components: &[&str]) -> String {
 
 fn memory_long_term_record_id(creator_id: &str, slug: &str) -> String {
     external_id(FAMILY_MEMORY_LONG_TERM, &[creator_id, slug])
+}
+
+/// The deterministic external id a projected legacy Character fragment is
+/// indexed under; the fragment DTO serves the legacy `fragment_id` instead, so
+/// resolution falls back to this id when the raw one names no record.
+fn character_fragment_record_id(fragment_id: &str) -> String {
+    external_id(FAMILY_CHARACTER_FRAGMENTS, &[fragment_id])
 }
 
 /// Per-Character review-call budget (mirrors the Creator review handler — the
@@ -1136,7 +1145,10 @@ impl MemoryAdapter {
         expected_revision: Option<u64>,
     ) -> CoreResult<()> {
         let body = serde_json::to_string(document).map_err(wire_err)?;
-        let key = idempotency_key("soulnarrative", &format!("{expected_revision:?}:{body}"))?;
+        let key = idempotency_key(
+            "soulnarrative",
+            &format!("{}:{expected_revision:?}:{body}", self.subject_id),
+        )?;
         let request: spoke_schemas::MemoryProfileUpdateRequest = map_wire(json!({
             "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
@@ -1254,7 +1266,10 @@ impl MemoryAdapter {
     /// it uses or mutates it, so a record without proven origin is never served
     /// as a fragment and known damage is never hidden.
     async fn character_fragment(&self, fragment_id: &str) -> CoreResult<Option<Value>> {
-        self.record(fragment_id).await
+        if let Some(record) = self.record(fragment_id).await? {
+            return Ok(Some(record));
+        }
+        self.record(&character_fragment_record_id(fragment_id)).await
     }
 
     /// §7.21 explicit placement change to shared, revision-checked, adopting a

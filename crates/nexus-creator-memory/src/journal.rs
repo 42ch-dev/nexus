@@ -122,8 +122,10 @@
 //! and they are the artifact N4 transfer tooling stages.
 //!
 //! The digest is `jcs_sha256_hex` over `{"content": <rendered markdown>}`, the
-//! same computation mindcore 0.4.0 `FileEffect::new` uses, so journal, publish
-//! and recovery all compare one computation.
+//! same computation mindcore 0.4.0 `FileEffect::new` uses. Pending intents
+//! written by the retired provider carry the earlier digest over the bare JSON
+//! string `Value::String(content)`, so `matches_digest` accepts both formulas;
+//! journal, publish and recovery still compare one computation for new intents.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -365,6 +367,14 @@ fn digest_of(content: &str) -> Result<String, MemoryError> {
     }
 }
 
+/// The digest formula pending intents written by the retired provider carry.
+fn legacy_digest_of(content: &str) -> Result<String, MemoryError> {
+    match spoke_operations::jcs_sha256_hex(&Value::String(content.to_string())) {
+        spoke_operations::SpokeResult::Ok(digest) => Ok(digest),
+        spoke_operations::SpokeResult::Reject(reject) => Err(MemoryError::Journal(reject.message)),
+    }
+}
+
 /// Resolve an intent target below the file root, refusing anything that would
 /// leave it (absolute paths, `..`, prefixes).
 fn resolve(root: &Path, effect: &FileEffect) -> Option<PathBuf> {
@@ -448,10 +458,13 @@ fn open_for_sync(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 fn matches_digest(bytes: &[u8], digest: &str) -> bool {
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|content| digest_of(content).ok())
-        .is_some_and(|actual| actual == digest)
+    let Ok(content) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    [digest_of(content), legacy_digest_of(content)]
+        .into_iter()
+        .flatten()
+        .any(|actual| actual == digest)
 }
 
 /// Whether these bytes are content this intent may drop: its own projection or
@@ -785,6 +798,46 @@ mod tests {
 
     fn sample() -> FileEffect {
         effect("records/rec_x.md".to_string(), "body\n".to_string()).unwrap()
+    }
+
+    fn legacy_digest(content: &str) -> String {
+        match spoke_operations::jcs_sha256_hex(&Value::String(content.to_string())) {
+            spoke_operations::SpokeResult::Ok(digest) => digest,
+            spoke_operations::SpokeResult::Reject(reject) => panic!("{}", reject.message),
+        }
+    }
+
+    /// A pending intent written by the retired provider carries the old digest
+    /// over the bare JSON string; publish and recovery must still accept it and
+    /// its recorded predecessor instead of quarantining a valid intent.
+    #[test]
+    fn legacy_string_digest_intents_publish_and_settle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let target = root.join("records/rec_x.md");
+
+        let first = FileEffect {
+            path: "records/rec_x.md".to_string(),
+            digest: legacy_digest("one\n"),
+            prior: None,
+            content: "one\n".to_string(),
+        };
+        stage(root, "rcp_legacy_a", &first).unwrap();
+        publish(root, "rcp_legacy_a", &first).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "one\n");
+
+        let second = FileEffect {
+            path: "records/rec_x.md".to_string(),
+            digest: legacy_digest("two\n"),
+            prior: Some(legacy_digest("one\n")),
+            content: "two\n".to_string(),
+        };
+        stage(root, "rcp_legacy_b", &second).unwrap();
+        assert!(matches!(
+            settle(root, "rcp_legacy_b", &second),
+            Settled::Published
+        ));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "two\n");
     }
 
     #[test]

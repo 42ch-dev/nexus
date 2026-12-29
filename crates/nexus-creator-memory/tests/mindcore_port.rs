@@ -198,6 +198,33 @@ impl EffectPublisher for RecordingPublisher {
 /// Fails every publication, simulating a crash between tx1 commit and publish.
 struct FailingPublisher;
 
+/// Fails publication and recovery while `failing` is true, then behaves like a
+/// healthy publisher so a backlog of unsettled intents can drain across passes.
+struct TogglePublisher {
+    failing: AtomicBool,
+}
+
+#[async_trait]
+impl EffectPublisher for TogglePublisher {
+    async fn publish(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
+        if self.failing.load(Ordering::SeqCst) {
+            Err(MemoryError::Journal(
+                "simulated publication failure".to_string(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn recover(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
+        if self.failing.load(Ordering::SeqCst) {
+            Err(MemoryError::Journal("simulated recovery failure".to_string()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[async_trait]
 impl EffectPublisher for FailingPublisher {
     async fn publish(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
@@ -589,6 +616,62 @@ async fn w3_transient_publish_failure_recovers_on_next_op() {
         listed.to_string().contains(TEXT),
         "recovered record is listed: {listed}"
     );
+}
+
+/// More unsettled intents than one recovery page: the first recovery pass
+/// settles its bounded page but must report work remaining so a later
+/// operation drains the tail instead of clearing `recovery_needed` early.
+#[tokio::test]
+async fn recovery_continues_until_no_unsettled_intents_remain() {
+    let tmp = TempDir::new().unwrap();
+    let (_db_path, pool) = guarded_pool(&tmp).await;
+    let publisher = Arc::new(TogglePublisher {
+        failing: AtomicBool::new(true),
+    });
+    let port = MindcoreMemoryPort::open_with_publisher(
+        pool.clone(),
+        CREATOR,
+        publisher.clone(),
+        true,
+    )
+    .await
+    .expect("open");
+    let admin = admin();
+    ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
+
+    let total = usize::try_from(nexus_creator_memory::journal::RECOVERY_BOUND).unwrap() + 1;
+    for index in 0..total {
+        let key = format!("k-many-{index}");
+        let refused = reject(
+            port.create_record(&admin, create_record_request(&key, &format!("{TEXT} {index}")))
+                .await,
+        );
+        assert_eq!(refused.code, SpokeRejectCode::OutcomeUncertain);
+    }
+    let unsettled: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_journal WHERE state NOT IN ('applied', 'quarantined')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("unsettled count");
+    assert_eq!(unsettled, i64::try_from(total).unwrap());
+
+    publisher.failing.store(false, Ordering::SeqCst);
+    let _ = port.list_records(&admin, records_list_request()).await;
+    let listed = ok(port.list_records(&admin, records_list_request()).await);
+    let listed = serde_json::to_value(&listed).expect("records wire");
+    assert_eq!(
+        listed["records"].as_array().map_or(0, Vec::len),
+        total,
+        "every recovered record is listed: {listed}"
+    );
+    let unsettled: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_journal WHERE state NOT IN ('applied', 'quarantined')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("unsettled count");
+    assert_eq!(unsettled, 0, "recovery drained every unsettled intent");
 }
 
 /// W-2: a second profile update persists its predecessor digest in the journal

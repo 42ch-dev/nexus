@@ -567,7 +567,24 @@ impl MindcoreMemoryPort {
                 }
             }
         }
-        work_remains
+        if work_remains {
+            return true;
+        }
+        let remaining = sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM memory_journal \
+             WHERE space_id = ? AND state NOT IN ('applied', 'quarantined') LIMIT 1",
+        )
+        .bind(space.as_str())
+        .fetch_optional(&self.pool)
+        .await;
+        match remaining {
+            Ok(None) => false,
+            Ok(Some(_)) => true,
+            Err(error) => {
+                tracing::warn!(?error, "memory journal recovery scan skipped");
+                true
+            }
+        }
     }
 
     /// Commit a read op's `Ready` stage and decode its pinned response.

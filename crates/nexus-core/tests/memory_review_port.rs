@@ -596,6 +596,69 @@ async fn seed_fragment_record(
     pool.close().await;
 }
 
+/// R4-F1: the fragment DTO serves a projected legacy row's own `fragment_id`,
+/// so promotion resolves that id through the bridge's deterministic external id
+/// when the raw id names no provider record.
+#[tokio::test]
+async fn promotion_resolves_a_legacy_fragment_id_through_the_bridge_id() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let character_id = env.character_id.clone();
+    let binding_id = env.binding_id.clone();
+    let fragment_id = "frag_legacy";
+    let record_id = format!("lgc:character_memory_fragments:{fragment_id}");
+
+    let pool = db_pool(&env).await;
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at) \
+         VALUES (?, 'spc_local_default', ?, 'fact', \
+                 '{\"text\":\"a legacy fragment\",\"structured\":{\"nexus_legacy\":\
+                   {\"fragment_id\":\"frag_legacy\",\"session_id\":\"sess_legacy\",\
+                    \"created_at\":\"2026-01-01T00:00:00Z\"}}}', \
+                 'context', ?, ?, NULL, NULL, NULL, 1, \
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(&record_id)
+    .bind(legacy_character_subject_id(&character_id))
+    .bind(&binding_id)
+    .bind(
+        serde_json::to_string(&serde_json::json!({
+            "source_context_ids": [binding_id],
+            "anchors": [],
+            "captured_by": "test",
+            "captured_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let promoted = core
+        .promote_character_fragment(
+            &principal,
+            character_id.clone(),
+            fragment_id.to_string(),
+            0,
+        )
+        .await
+        .expect("the legacy fragment id resolves through the bridge id");
+    assert_eq!(promoted.fragment.fragment_id.as_str(), fragment_id);
+    assert_eq!(promoted.fragment.revision, 1u64);
+
+    let pool = db_pool(&env).await;
+    assert_eq!(
+        record_placement(&pool, &record_id).await,
+        Some(("fact".to_string(), "shared".to_string(), None)),
+        "the resolved legacy record is the one promoted"
+    );
+    pool.close().await;
+}
+
 /// R4-F2: the promotion names one Character's lease, so it mutates only that
 /// Character's own `fact` fragment. Another Character's binding-local record
 /// and a non-fragment record are each refused before any write, and an
@@ -747,6 +810,82 @@ async fn promotion_refuses_another_characters_record_and_a_non_fragment() {
         "the refused non-fragment record was not written"
     );
     pool.close().await;
+}
+
+/// The SOUL-narrative cache write key carries the subject: two Characters of
+/// the same Creator invalidating an identical document at the same revision
+/// must not collide on one idempotency key.
+#[tokio::test]
+async fn soul_narrative_invalidation_does_not_collide_across_characters() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let character_id = env.character_id.clone();
+    let binding_id = env.binding_id.clone();
+
+    let other = core
+        .create_character(
+            &principal,
+            dto::<CreateCharacterRequest>(serde_json::json!({
+                "display_name": "Bea",
+                "persona": {},
+                "world_id": OTHER_CHARACTER_WORLD,
+            })),
+        )
+        .await
+        .expect("second Character");
+    let other_character = other.character.character_id.as_str().to_string();
+    let other_binding = other.binding.binding_id.as_str().to_string();
+
+    let mut fragments = Vec::new();
+    for (index, (character, binding)) in [
+        (character_id.clone(), binding_id.clone()),
+        (other_character.clone(), other_binding.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        core.capture_character_pending_review(
+            &principal,
+            character.clone(),
+            dto(capture_request(&format!("pend_two_{index}"), &binding)),
+        )
+        .await
+        .expect("capture");
+        core.review_character_memory(
+            &principal,
+            character.clone(),
+            dto::<ReviewCharacterMemoryRequest>(
+                serde_json::json!({ "binding_id": binding.clone() }),
+            ),
+        )
+        .await
+        .expect("review");
+        let fragment = core
+            .list_character_memory_fragments(&principal, character.clone(), Some(binding.clone()), 50, 0)
+            .await
+            .expect("list binding fragments")
+            .fragments[0]
+            .fragment_id
+            .as_str()
+            .to_string();
+        seed_soul_narrative_cache(&env, &character, &[None, Some(binding.as_str())]).await;
+        fragments.push((character, fragment));
+    }
+
+    for (character, fragment) in fragments {
+        core.promote_character_fragment(&principal, character, fragment, 0)
+            .await
+            .expect("promotion invalidates that Character's cache");
+    }
+
+    assert!(
+        soul_narrative_scopes(&env, &character_id).await.is_empty(),
+        "the first Character's cache is invalidated"
+    );
+    assert!(
+        soul_narrative_scopes(&env, &other_character).await.is_empty(),
+        "the second Character's cache is invalidated too"
+    );
 }
 
 /// R4-F3: the promotion commits before the retained cache invalidation runs, so
