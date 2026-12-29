@@ -326,14 +326,15 @@ function agentHostToml(python, fixture, logPath, extraEnv = {}) {
     '[[providers]]',
     'id = "mock-acp"',
     'protocol = "acp"',
-    `command = "${python.replaceAll('\\', '/')}"`,
-    `args = ["${fixture.replaceAll('\\', '/')}"]`,
+    // Keep native path separators; JSON escaping is valid TOML basic-string escaping.
+    `command = ${JSON.stringify(python)}`,
+    `args = [${JSON.stringify(fixture)}]`,
     'enabled = true',
     '',
     '[providers.env]',
-    `ACP_FIXTURE_LOG = "${logPath.replaceAll('\\', '/')}"`,
+    `ACP_FIXTURE_LOG = ${JSON.stringify(logPath)}`,
   ];
-  for (const [key, value] of Object.entries(extraEnv)) lines.push(`${key} = "${value}"`);
+  for (const [key, value] of Object.entries(extraEnv)) lines.push(`${key} = ${JSON.stringify(value)}`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -662,6 +663,16 @@ if (!existsSync(fixture)) fail('ACP fixture missing', { fixture });
 const python = resolvePython(args.python);
 const fixtureWorkspace = mkdtempSync(join(tmpdir(), 'nexus-install-fixture-'));
 const fixtureLog = join(fixtureWorkspace, 'fixture.log');
+// Windows: hosted-toolcache python.exe may fail the agents-hub DACL trust
+// check (and a forward-slash path is not a native Win32 security path). A
+// batch shim in the freshly created temp dir has a trusted inherited DACL,
+// mirroring the windows_dsh_launch fixture.
+let acpPython = python;
+if (IS_WIN) {
+  const shim = join(fixtureWorkspace, 'mock-acp-python.cmd');
+  writeFileSync(shim, `@echo off\r\n"${python}" %*\r\n`);
+  acpPython = shim;
+}
 const seedCommand = `cargo run -q --target ${args.target} -p nexus-core-node --bin native-wire-fixture-seed -- <home>`;
 const seed = run('cargo', ['run', '-q', '--target', args.target, '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], {
   cwd: ROOT,
@@ -673,6 +684,7 @@ state.evidence.fixture = {
   seed_exit: seed.status,
   seed_stdout_tail: seed.stdout.slice(-1000),
   python,
+  python_launcher: acpPython,
   fixture,
   dataset: {
     identity: 'native_wire_fixture_seed',
@@ -687,8 +699,8 @@ if (seed.status !== 0) fail('fixture seed failed', { stderr: seed.stderr.slice(-
 
 const happyConfigPath = join(projDir, 'agent-host.happy.toml');
 const blockedConfigPath = join(projDir, 'agent-host.blocked.toml');
-writeFileSync(happyConfigPath, agentHostToml(python, fixture, fixtureLog));
-writeFileSync(blockedConfigPath, agentHostToml(python, fixture, fixtureLog, { BLOCK_PROMPT: '1' }));
+writeFileSync(happyConfigPath, agentHostToml(acpPython, fixture, fixtureLog));
+writeFileSync(blockedConfigPath, agentHostToml(acpPython, fixture, fixtureLog, { BLOCK_PROMPT: '1' }));
 copyFileSync(happyConfigPath, agentHostConfigPath);
 state.phase = 'install';
 const installOut = join(projDir, 'install.log');
