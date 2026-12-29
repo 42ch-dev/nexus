@@ -4,10 +4,11 @@
 -- Carrier content stays in `kb_key_blocks`: `modules.cognition.records` holds
 -- the current view and `revision` is its CAS head. `cognition_records` keeps
 -- every appended record in storage order (`append_seq`), matching MindCore
--- 0.5.0's shape without a `knowledge_entries` foreign key, and
+-- 0.5.0's shape without a MindCore knowledge-entry foreign key, and
 -- `cognition_carrier_heads` tracks the head sequence per carrier. Nexus alone
--- owns this DDL; the cooperative core-table guard/outbox family matches
--- `memory_journal` and `memory_absorb_decisions`.
+-- owns this DDL; `cognition_records` is insert-only history (updates and
+-- deletes abort with `APPEND_ONLY`), while its insert guard/outbox and the
+-- carrier-head guard/outbox family match `memory_journal`.
 
 CREATE TABLE IF NOT EXISTS cognition_records (
     collection         TEXT NOT NULL,
@@ -58,50 +59,14 @@ CREATE TRIGGER IF NOT EXISTS guard_cognition_records_update
 BEFORE UPDATE ON cognition_records
 FOR EACH ROW
 BEGIN
-  SELECT RAISE(ABORT, 'WRITER_FENCED')
-  WHERE COALESCE(nexus_writer_protocol(), 0) != 1
-     OR NOT EXISTS (
-         SELECT 1
-         FROM core_writer_registration r
-         INNER JOIN core_workspace_gate g ON g.pk = 1
-         WHERE r.writer_id = nexus_writer_id()
-           AND r.migration_epoch = g.migration_epoch
-           AND r.migration_epoch = nexus_migration_epoch()
-           AND (
-             r.mode IN ('direct', 'migration')
-             OR (
-               r.mode = 'engine'
-               AND r.engine_epoch IS NOT NULL
-               AND r.engine_epoch = g.engine_epoch
-               AND r.engine_epoch = nexus_engine_epoch()
-             )
-           )
-     );
+  SELECT RAISE(ABORT, 'APPEND_ONLY');
 END;
 
 CREATE TRIGGER IF NOT EXISTS guard_cognition_records_delete
 BEFORE DELETE ON cognition_records
 FOR EACH ROW
 BEGIN
-  SELECT RAISE(ABORT, 'WRITER_FENCED')
-  WHERE COALESCE(nexus_writer_protocol(), 0) != 1
-     OR NOT EXISTS (
-         SELECT 1
-         FROM core_writer_registration r
-         INNER JOIN core_workspace_gate g ON g.pk = 1
-         WHERE r.writer_id = nexus_writer_id()
-           AND r.migration_epoch = g.migration_epoch
-           AND r.migration_epoch = nexus_migration_epoch()
-           AND (
-             r.mode IN ('direct', 'migration')
-             OR (
-               r.mode = 'engine'
-               AND r.engine_epoch IS NOT NULL
-               AND r.engine_epoch = g.engine_epoch
-               AND r.engine_epoch = nexus_engine_epoch()
-             )
-           )
-     );
+  SELECT RAISE(ABORT, 'APPEND_ONLY');
 END;
 
 CREATE TRIGGER IF NOT EXISTS guard_cognition_carrier_heads_insert
@@ -187,22 +152,6 @@ FOR EACH ROW
 BEGIN
   INSERT INTO core_changes (world_id, resource_kind, resource_id, resource_revision, change_kind, writer_id)
   VALUES ('', 'cognition_records', NEW.collection || ':' || NEW.entry_id || ':' || NEW.append_seq, NULL, 'insert', nexus_writer_id());
-END;
-
-CREATE TRIGGER IF NOT EXISTS outbox_cognition_records_update
-AFTER UPDATE ON cognition_records
-FOR EACH ROW
-BEGIN
-  INSERT INTO core_changes (world_id, resource_kind, resource_id, resource_revision, change_kind, writer_id)
-  VALUES ('', 'cognition_records', NEW.collection || ':' || NEW.entry_id || ':' || NEW.append_seq, NULL, 'update', nexus_writer_id());
-END;
-
-CREATE TRIGGER IF NOT EXISTS outbox_cognition_records_delete
-AFTER DELETE ON cognition_records
-FOR EACH ROW
-BEGIN
-  INSERT INTO core_changes (world_id, resource_kind, resource_id, resource_revision, change_kind, writer_id)
-  VALUES ('', 'cognition_records', OLD.collection || ':' || OLD.entry_id || ':' || OLD.append_seq, NULL, 'delete', nexus_writer_id());
 END;
 
 CREATE TRIGGER IF NOT EXISTS outbox_cognition_carrier_heads_insert

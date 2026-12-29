@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use nexus_core::CoreService;
 use nexus_creator_memory::journal::{EffectPublisher, StagedFilePublisher};
-use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
+use nexus_creator_memory::mindcore::{MindcoreMemoryPort, LOCAL_SPACE_ID};
 use nexus_creator_memory::workflows::{
     carrier_records, page_fact, vectors, AbsorbCandidateOutcome, CandidateLifecycle, CitedRecord,
     CognitionReference, ContextPack, Embedder, EmbeddingIdentity, HostServices, KnowledgeReadPlan,
@@ -31,6 +31,7 @@ use tempfile::TempDir;
 mod common;
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const LIMITED: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SUBJECT: &str = "sbj_mindcore_workflows";
 const PROVIDER: &str = "nexus-test";
 const MODEL: &str = "fixed-hash";
@@ -45,6 +46,10 @@ fn dto<T: serde::de::DeserializeOwned>(value: Value) -> T {
 
 fn admin() -> Principal {
     dto(json!({ "principal_id": CREATOR, "extensions": {} }))
+}
+
+fn limited() -> Principal {
+    dto(json!({ "principal_id": LIMITED, "extensions": {} }))
 }
 
 fn ok<T>(result: SpokeResult<T>) -> T {
@@ -112,6 +117,25 @@ struct Env {
     admin: Principal,
 }
 
+async fn seed_grant(pool: &SqlitePool, principal_id: &str, capabilities: &[&str]) {
+    let caps = serde_json::to_string(capabilities).expect("capabilities json");
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query(
+        "INSERT INTO memory_grants \
+         (grant_id, space_id, subject_id, principal_id, capabilities_json, context_ids_json, \
+          shared_access, expires_at, revoked_at, revision, created_at) \
+         VALUES (?, ?, NULL, ?, ?, '[]', 0, NULL, NULL, 1, ?)",
+    )
+    .bind(format!("grt_workflow_test_{principal_id}"))
+    .bind(LOCAL_SPACE_ID)
+    .bind(principal_id)
+    .bind(&caps)
+    .bind(&created_at)
+    .execute(pool)
+    .await
+    .expect("seed memory grant");
+}
+
 async fn setup() -> Env {
     let common::TestHome {
         _tmp: tmp,
@@ -127,6 +151,15 @@ async fn setup() -> Env {
         "subject_id": SUBJECT,
     }));
     ok(port.ensure_subject(&admin, ensure).await);
+    // The explicit workflow grants carry the capability strings the binding
+    // rechecks; the limited principal holds read but no `knowledge_write`.
+    seed_grant(
+        &pool,
+        CREATOR,
+        &["recall", "knowledge_read", "knowledge_write"],
+    )
+    .await;
+    seed_grant(&pool, LIMITED, &["recall", "knowledge_read"]).await;
     Env {
         tmp,
         db_path,
@@ -160,6 +193,23 @@ async fn seed_carrier(env: &Env) -> String {
     .await
     .expect("seed carrier");
     CARRIER.to_owned()
+}
+
+fn assert_unreconciled(error: &SpiError, key: &str, expected: &str) {
+    let SpiError::Settlement(reject) = error else {
+        panic!("expected a settlement refusal, got {error:?}");
+    };
+    assert_eq!(reject.code, SpokeRejectCode::InternalError);
+    let details = reject.details.as_ref().expect("unreconciled details");
+    assert_eq!(
+        details.get("reason").and_then(Value::as_str),
+        Some("UNRECONCILED")
+    );
+    assert_eq!(details.get(key).and_then(Value::as_str), Some(expected));
+    assert!(
+        details.get("retry_class").is_none(),
+        "the unreconciled refusal is terminal"
+    );
 }
 
 fn cognition_holder(carrier_id: &str) -> CognitionReference {
@@ -220,17 +270,21 @@ fn cognition_record(carrier_id: &str, record_id: &str, order: i64) -> Value {
 async fn run_commit(
     env: &Env,
     binding: &nexus_core::NexusWorkflowBinding,
+    principal: &Principal,
     holder: &CognitionReference,
     expected_revision: u64,
     record: Value,
     cited: &[CitedRecord],
 ) -> (Result<u64, SpiError>, Transaction<'static, Sqlite>) {
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let deadline = Instant::now() + Duration::from_secs(30);
     let result = WorkflowBinding::commit_cognition(
         binding,
-        &env.admin,
+        principal,
         LOCAL_SPACE_ID,
         Some(SUBJECT),
         holder,
@@ -308,7 +362,10 @@ async fn run_recall(
     let services = HostServices::single_threaded();
     let capabilities = caps(embedder, &services);
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let result = engine
         .recall_context(
             &env.admin,
@@ -430,6 +487,37 @@ async fn cognition_settlement_uses_guarded_writer() {
     }
 
     let binding = env.core.workflow_binding();
+
+    // A second lend fails closed: the offered transaction is rolled back and
+    // the first lent transaction stays in the slot.
+    let mut first_tx = begin_immediate(&env.pool).await;
+    sqlx::query("CREATE TEMP TABLE lend_probe (v INTEGER)")
+        .execute(&mut *first_tx)
+        .await
+        .unwrap();
+    binding
+        .lend_transaction(first_tx)
+        .await
+        .expect("first lend");
+    let second_tx = env.pool.begin().await.expect("second caller transaction");
+    let refused = binding
+        .lend_transaction(second_tx)
+        .await
+        .expect_err("a second lend must fail closed");
+    assert!(matches!(refused, SpiError::Settlement(_)));
+    let mut first_tx = binding
+        .take_transaction()
+        .await
+        .expect("first transaction returned");
+    let probe: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'lend_probe'",
+    )
+    .fetch_one(&mut *first_tx)
+    .await
+    .unwrap();
+    assert_eq!(probe, 1, "the first lent transaction stays in the slot");
+    first_tx.rollback().await.unwrap();
+
     let identity = identity();
     let identity_hash = match vectors::identity_hash(
         &identity.provider_id,
@@ -600,7 +688,10 @@ async fn cognition_settlement_uses_guarded_writer() {
 
     // Rollback: all three effects disappear together.
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let deadline = Instant::now() + Duration::from_secs(30);
     let appended = WorkflowBinding::commit_cognition(
         &binding,
@@ -728,7 +819,10 @@ async fn cognition_settlement_uses_guarded_writer() {
 
     // Commit: the same writes advance together.
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let deadline = Instant::now() + Duration::from_secs(30);
     let appended = WorkflowBinding::commit_cognition(
         &binding,
@@ -1053,7 +1147,11 @@ async fn run_absorb(
     reasoner: Option<&dyn Reasoner>,
     policy: Option<&dyn PolicyHook>,
     request: &MemoryCaptureRequest,
-) -> (Vec<AbsorbCandidateOutcome>, Transaction<'static, Sqlite>) {
+) -> (
+    Vec<AbsorbCandidateOutcome>,
+    Transaction<'static, Sqlite>,
+    Vec<nexus_core::StagedIntent>,
+) {
     let services = HostServices::single_threaded();
     let capabilities = MindCapabilities {
         embedder: None,
@@ -1063,16 +1161,21 @@ async fn run_absorb(
         services: &services,
     };
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let result = engine
         .absorb(&env.admin, request, None, &capabilities)
         .await;
+    // Staged intents are transaction-scoped: drain them before reclaiming tx1.
+    let staged = binding.take_staged_intents();
     let tx = binding
         .take_transaction()
         .await
         .expect("caller transaction returned");
     match result {
-        Ok(outcomes) => (outcomes, tx),
+        Ok(outcomes) => (outcomes, tx, staged),
         Err(error) => {
             let _ = tx.rollback().await;
             panic!("absorb failed: {error:?}");
@@ -1091,7 +1194,10 @@ async fn deliberate_appends_and_rehydrates_cognition() {
     // Snapshot reads the carrier revision, the empty cognition view and the
     // subject's authorized memory page.
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let snapshot = WorkflowBinding::deliberate_snapshot(
         &binding,
         &env.admin,
@@ -1108,22 +1214,116 @@ async fn deliberate_appends_and_rehydrates_cognition() {
         .expect("caller transaction returned");
     tx.rollback().await.unwrap();
     assert_eq!(snapshot.carrier_revision, 1);
-    assert!(snapshot.cognition.is_empty());
+    assert_eq!(snapshot.cognition.len(), 0);
     assert!(snapshot.records.iter().any(|record| match record {
         RetainedRecord::LiveRecord(live) => live.record_id.as_str() == memory_id,
         RetainedRecord::TombstonedRecord(_) => false,
     }));
 
+    // An unsettled journal intent withholds the subject (and the whole space
+    // when no subject is named) for both snapshot and commit.
+    let mut tx = begin_immediate(&env.pool).await;
+    sqlx::query(
+        "INSERT INTO memory_journal \
+         (seq, receipt_id, space_id, subject_id, requester_principal_id, op, idempotency_key, \
+          state, targets_json, result_json, created_at, updated_at) \
+         VALUES ((SELECT COALESCE(MAX(seq), 0) + 1 FROM memory_journal), 'rct_withhold_probe', \
+                 ?, ?, ?, 'memory.records.update', 'k-withhold-probe', 'pending', '[]', NULL, \
+                 datetime('now'), datetime('now'))",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(SUBJECT)
+    .bind(CREATOR)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
+    let subject_withheld = WorkflowBinding::deliberate_snapshot(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        &holder,
+        10,
+    )
+    .await
+    .expect_err("an unsettled subject withholds the snapshot");
+    assert_unreconciled(&subject_withheld, "subject_id", SUBJECT);
+    let space_withheld = WorkflowBinding::deliberate_snapshot(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        None,
+        &holder,
+        10,
+    )
+    .await
+    .expect_err("an unsettled space withholds the subjectless snapshot");
+    assert_unreconciled(&space_withheld, "space_id", LOCAL_SPACE_ID);
+    let withheld_commit = WorkflowBinding::commit_cognition(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        &holder,
+        1,
+        cognition_record(&carrier_id, "rec_withheld", 1),
+        &[],
+        Instant::now() + Duration::from_secs(30),
+    )
+    .await
+    .expect_err("an unsettled subject withholds the commit");
+    assert_unreconciled(&withheld_commit, "subject_id", SUBJECT);
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+
+    // A non-live carrier is refused.
+    let mut tx = begin_immediate(&env.pool).await;
+    sqlx::query("UPDATE kb_key_blocks SET status = 'deprecated' WHERE key_block_id = ?")
+        .bind(&carrier_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
+    let retired = WorkflowBinding::deliberate_snapshot(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        None,
+        &holder,
+        10,
+    )
+    .await
+    .expect_err("a deprecated carrier is refused");
+    assert!(
+        matches!(retired, SpiError::InvalidInput(_)),
+        "expected InvalidInput for a retired carrier, got {retired:?}"
+    );
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+
     // First append: history row at seq 1, head 1, carrier revision 2.
     let record_one = cognition_record(&carrier_id, "rec_1", 1);
-    let (first, tx) = run_commit(&env, &binding, &holder, 1, record_one, &[]).await;
+    let (first, tx) = run_commit(&env, &binding, &env.admin, &holder, 1, record_one, &[]).await;
     let first_revision = first.expect("first append");
     tx.commit().await.expect("first append commit");
     assert_eq!(first_revision, 2);
 
     // Second append: history row at seq 2, head 2, carrier revision 3.
     let record_two = cognition_record(&carrier_id, "rec_2", 1);
-    let (second, tx) = run_commit(&env, &binding, &holder, 2, record_two, &[]).await;
+    let (second, tx) = run_commit(&env, &binding, &env.admin, &holder, 2, record_two, &[]).await;
     let second_revision = second.expect("second append");
     tx.commit().await.expect("second append commit");
     assert_eq!(second_revision, 3);
@@ -1158,7 +1358,7 @@ async fn deliberate_appends_and_rehydrates_cognition() {
     // Stale carrier CAS: retryable REVISION_CONFLICT and no writes even when
     // the caller's transaction commits.
     let stale_record = cognition_record(&carrier_id, "rec_stale", 1);
-    let (stale, tx) = run_commit(&env, &binding, &holder, 1, stale_record, &[]).await;
+    let (stale, tx) = run_commit(&env, &binding, &env.admin, &holder, 1, stale_record, &[]).await;
     let error = stale.expect_err("stale carrier revision must conflict");
     let SpiError::Settlement(reject) = &error else {
         panic!("expected a settlement refusal, got {error:?}");
@@ -1211,6 +1411,64 @@ async fn deliberate_appends_and_rehydrates_cognition() {
         "a stale carrier CAS leaves the carrier revision unchanged"
     );
 
+    // A principal holding `recall` and `knowledge_read` but no
+    // `knowledge_write` is refused by commit_cognition.
+    let limited = limited();
+    let (refused, tx) = run_commit(
+        &env,
+        &binding,
+        &limited,
+        &holder,
+        3,
+        cognition_record(&carrier_id, "rec_limited", 1),
+        &[],
+    )
+    .await;
+    let refused = refused.expect_err("missing knowledge_write must refuse");
+    let SpiError::Settlement(reject) = &refused else {
+        panic!("expected a settlement refusal, got {refused:?}");
+    };
+    assert_eq!(reject.code, SpokeRejectCode::NotAuthorized);
+    tx.commit().await.expect("a refused commit writes nothing");
+    let count_after_refusal: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        count_after_refusal, 2,
+        "a principal without knowledge_write writes no cognition row"
+    );
+
+    // cognition_records is insert-only history.
+    let update_error = sqlx::query(
+        "UPDATE cognition_records SET record_id = 'rec_rewritten' \
+         WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .execute(&env.pool)
+    .await
+    .expect_err("a cognition_records update must abort");
+    assert!(
+        update_error.to_string().contains("APPEND_ONLY"),
+        "expected APPEND_ONLY, got {update_error}"
+    );
+    let delete_error =
+        sqlx::query("DELETE FROM cognition_records WHERE collection = ? AND entry_id = ?")
+            .bind(LOCAL_SPACE_ID)
+            .bind(&carrier_id)
+            .execute(&env.pool)
+            .await
+            .expect_err("a cognition_records delete must abort");
+    assert!(
+        delete_error.to_string().contains("APPEND_ONLY"),
+        "expected APPEND_ONLY, got {delete_error}"
+    );
+
     // Rehydrating through the conversion seam preserves record order.
     let mut tx = begin_immediate(&env.pool).await;
     let stored = get_knowledge_entry_in_tx(&mut tx, &carrier_id)
@@ -1232,7 +1490,10 @@ async fn deliberate_appends_and_rehydrates_cognition() {
 
     // Deliberate snapshot serves the rehydrated cognition in carrier order.
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let snapshot = WorkflowBinding::deliberate_snapshot(
         &binding,
         &env.admin,
@@ -1248,7 +1509,7 @@ async fn deliberate_appends_and_rehydrates_cognition() {
         .await
         .expect("caller transaction returned");
     tx.rollback().await.unwrap();
-    assert!(snapshot.records.is_empty());
+    assert_eq!(snapshot.records.len(), 0);
     assert_eq!(snapshot.carrier_revision, 3);
     let snapshot_ids: Vec<String> = snapshot
         .cognition
@@ -1273,7 +1534,7 @@ async fn absorb_replays_and_recovers_journal() {
     // A capture whose absorb run holds the candidate pending records the
     // durable decision marker and commits its receipt with the caller tx.
     let pending_request = capture_request("k-absorb-pending", "The bell tower rings at noon.");
-    let (outcomes, tx) = run_absorb(
+    let (outcomes, tx, staged) = run_absorb(
         &env,
         &binding,
         &engine,
@@ -1282,6 +1543,7 @@ async fn absorb_replays_and_recovers_journal() {
         &pending_request,
     )
     .await;
+    assert!(staged.is_empty(), "a pending decision stages no intent");
     tx.commit().await.expect("caller commit");
     let candidate_id = match &outcomes[..] {
         [AbsorbCandidateOutcome::Pending { candidate_id }] => candidate_id.clone(),
@@ -1304,7 +1566,10 @@ async fn absorb_replays_and_recovers_journal() {
     // and the engine reports the same Pending outcome without a new marker.
     let body = serde_json::to_value(&pending_request).expect("rendered capture");
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let captured = WorkflowBinding::capture(&binding, &env.admin, &pending_request, &body)
         .await
         .expect("capture replay");
@@ -1321,7 +1586,7 @@ async fn absorb_replays_and_recovers_journal() {
         CandidateLifecycle::PendingDecision
     );
 
-    let (replayed, tx) = run_absorb(
+    let (replayed, tx, staged) = run_absorb(
         &env,
         &binding,
         &engine,
@@ -1330,6 +1595,7 @@ async fn absorb_replays_and_recovers_journal() {
         &pending_request,
     )
     .await;
+    assert!(staged.is_empty(), "a replay stages no intent");
     tx.commit().await.expect("caller commit");
     assert_eq!(
         replayed,
@@ -1345,11 +1611,12 @@ async fn absorb_replays_and_recovers_journal() {
             .unwrap();
     assert_eq!(marker_count, 1, "a replay never writes a second marker");
 
-    // Auto-settled absorb stages its journal intent in the caller tx; the
-    // caller commits tx1, then publication and settlement run outside it.
+    // Auto-settled absorb stages its journal intent in tx1; the durable flow
+    // is stage -> commit tx1 -> verify pending on a deferred read tx ->
+    // publish with no write transaction open -> settle on tx2.
     let settle_request = capture_request("k-absorb-settle", "The north bell rings at midnight.");
     let policy = AutoSettlePolicy;
-    let (settled, tx) = run_absorb(
+    let (settled, tx, staged) = run_absorb(
         &env,
         &binding,
         &engine,
@@ -1358,17 +1625,30 @@ async fn absorb_replays_and_recovers_journal() {
         &settle_request,
     )
     .await;
-    tx.commit().await.expect("caller commit");
     let record_id = match &settled[..] {
         [AbsorbCandidateOutcome::Settled { record_ids, .. }] => record_ids[0].clone(),
         other => panic!("expected one settled outcome, got {other:?}"),
     };
-    let staged = binding.take_staged_intents();
     assert_eq!(staged.len(), 1, "review stages one journal intent");
     let intent = staged[0].clone();
     assert_eq!(intent.space_id, LOCAL_SPACE_ID);
     assert!(!intent.targets.is_empty(), "staged targets are exposed");
+    tx.commit().await.expect("caller commit");
 
+    let root = env.tmp.path().join("memory-store");
+    let recording = RecordingPublisher::new(root.clone(), false);
+    let mut read_tx = env.pool.begin().await.expect("deferred read transaction");
+    let published = binding
+        .publish_staged(&mut read_tx, &recording, &intent)
+        .await
+        .expect("publish verified intent");
+    read_tx.rollback().await.expect("read transaction rollback");
+    assert!(published, "the committed intent is pending and publishes");
+    assert_eq!(
+        recording.take_calls(),
+        vec![(intent.receipt_id.clone(), intent.targets.clone())],
+        "the publisher receives exactly the staged targets"
+    );
     let pending_state: String =
         sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
             .bind(&intent.receipt_id)
@@ -1384,42 +1664,12 @@ async fn absorb_replays_and_recovers_journal() {
             .unwrap();
     assert_eq!(pending_receipt, "pending");
 
-    // An injected publisher fails on publication; the intent stays pending.
-    let root = env.tmp.path().join("memory-store");
-    let failing = RecordingPublisher::new(root.clone(), true);
-    let error = binding
-        .publish_staged(&failing, &intent)
+    let mut tx2 = begin_immediate(&env.pool).await;
+    binding
+        .settle_staged(&mut tx2, LOCAL_SPACE_ID, &intent.receipt_id)
         .await
-        .expect_err("injected publication failure");
-    assert!(matches!(error, SpiError::Settlement(_)));
-    assert_eq!(
-        failing.take_calls(),
-        vec![(intent.receipt_id.clone(), intent.targets.clone())],
-        "the publisher receives exactly the staged targets"
-    );
-    let still_pending: String =
-        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
-            .bind(&intent.receipt_id)
-            .fetch_one(&env.pool)
-            .await
-            .unwrap();
-    assert_eq!(still_pending, "pending");
-
-    // Recovery on a caller settlement transaction publishes the same targets
-    // and settles the intent and its receipt together.
-    let recording = RecordingPublisher::new(root, false);
-    let mut tx = begin_immediate(&env.pool).await;
-    let recovered = binding
-        .recover_journal(&mut tx, LOCAL_SPACE_ID, &recording)
-        .await
-        .expect("journal recovery");
-    tx.commit().await.expect("settlement commit");
-    assert_eq!(recovered, 1);
-    assert_eq!(
-        recording.take_calls(),
-        vec![(intent.receipt_id.clone(), intent.targets.clone())],
-        "recovery publishes exactly the staged targets"
-    );
+        .expect("settle staged intent");
+    tx2.commit().await.expect("settlement commit");
     let applied: String =
         sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
             .bind(&intent.receipt_id)
@@ -1435,12 +1685,137 @@ async fn absorb_replays_and_recovers_journal() {
             .unwrap();
     assert_eq!(committed, "committed");
 
-    // The settled record is readable through the binding.
+    // A rolled-back tx1 leaves no pending intent and publishes nothing: the
+    // drained in-memory intent cannot become an orphan file.
+    let rollback_request = capture_request("k-absorb-rollback", "The west bell rings at dusk.");
+    let (rolled_back, tx, staged) = run_absorb(
+        &env,
+        &binding,
+        &engine,
+        Some(&reasoner),
+        Some(&policy),
+        &rollback_request,
+    )
+    .await;
+    assert!(
+        matches!(&rolled_back[..], [AbsorbCandidateOutcome::Settled { .. }]),
+        "expected one staged outcome, got {rolled_back:?}"
+    );
+    assert_eq!(staged.len(), 1, "the rolled-back run staged one intent");
+    let rolled_back_intent = staged[0].clone();
+    tx.rollback().await.expect("caller rollback");
+    assert!(
+        binding.take_staged_intents().is_empty(),
+        "reclaiming tx1 clears the staged buffer"
+    );
+    let orphan_publisher = RecordingPublisher::new(root.clone(), false);
+    let mut read_tx = env.pool.begin().await.expect("deferred read transaction");
+    let published = binding
+        .publish_staged(&mut read_tx, &orphan_publisher, &rolled_back_intent)
+        .await
+        .expect("verify after rollback");
+    read_tx.rollback().await.expect("read transaction rollback");
+    assert!(!published, "a rolled-back intent publishes nothing");
+    assert!(
+        orphan_publisher.take_calls().is_empty(),
+        "no orphan file publication"
+    );
+    let journal_rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_journal WHERE receipt_id = ?")
+            .bind(&rolled_back_intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(journal_rows, 0, "rollback removed the journal intent");
+
+    // A failed publication leaves the journal and receipt pending; recovery
+    // stays with the existing MindcoreMemoryPort on reopen and settles it.
+    let fail_request = capture_request("k-absorb-fail", "The east bell rings at dawn.");
+    let (failed, tx, staged) = run_absorb(
+        &env,
+        &binding,
+        &engine,
+        Some(&reasoner),
+        Some(&policy),
+        &fail_request,
+    )
+    .await;
+    let failed_record_id = match &failed[..] {
+        [AbsorbCandidateOutcome::Settled { record_ids, .. }] => record_ids[0].clone(),
+        other => panic!("expected one staged outcome, got {other:?}"),
+    };
+    assert_eq!(staged.len(), 1, "the failing run staged one intent");
+    let fail_intent = staged[0].clone();
+    tx.commit().await.expect("caller commit");
+
+    let failing = RecordingPublisher::new(root.clone(), true);
+    let mut read_tx = env.pool.begin().await.expect("deferred read transaction");
+    let error = binding
+        .publish_staged(&mut read_tx, &failing, &fail_intent)
+        .await
+        .expect_err("injected publication failure");
+    read_tx.rollback().await.expect("read transaction rollback");
+    assert!(matches!(error, SpiError::Settlement(_)));
+    assert_eq!(
+        failing.take_calls(),
+        vec![(fail_intent.receipt_id.clone(), fail_intent.targets.clone())],
+        "the publisher receives exactly the staged targets"
+    );
+    let still_pending: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
+            .bind(&fail_intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(still_pending, "pending");
+    let still_pending_receipt: String =
+        sqlx::query_scalar("SELECT status FROM memory_receipts WHERE receipt_id = ?")
+            .bind(&fail_intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(still_pending_receipt, "pending");
+
+    let recovery_publisher = Arc::new(RecordingPublisher::new(root, false));
+    let port_publisher: Arc<dyn EffectPublisher> = recovery_publisher.clone();
+    let reopened =
+        MindcoreMemoryPort::open_with_publisher(env.pool.clone(), CREATOR, port_publisher, true)
+            .await
+            .expect("reopen memory port");
+    drop(reopened);
+    assert_eq!(
+        recovery_publisher.take_calls(),
+        vec![(fail_intent.receipt_id.clone(), fail_intent.targets.clone())],
+        "reopen recovery publishes exactly the staged targets"
+    );
+    let recovered_applied: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
+            .bind(&fail_intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(recovered_applied, "applied");
+    let recovered_committed: String =
+        sqlx::query_scalar("SELECT status FROM memory_receipts WHERE receipt_id = ?")
+            .bind(&fail_intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(recovered_committed, "committed");
+
+    // The settled and recovered records are readable through the binding.
     let tx = begin_immediate(&env.pool).await;
-    binding.lend_transaction(tx).await;
+    binding
+        .lend_transaction(tx)
+        .await
+        .expect("lend caller transaction");
     let record = WorkflowBinding::settled_record(&binding, &env.admin, LOCAL_SPACE_ID, &record_id)
         .await
         .expect("settled record read");
+    let recovered_record =
+        WorkflowBinding::settled_record(&binding, &env.admin, LOCAL_SPACE_ID, &failed_record_id)
+            .await
+            .expect("recovered record read");
     let tx = binding
         .take_transaction()
         .await
@@ -1449,4 +1824,7 @@ async fn absorb_replays_and_recovers_journal() {
     let record = record.expect("live record after settlement");
     assert_eq!(record.record_id, record_id);
     assert_eq!(record.text, "The north bell rings at midnight.");
+    let recovered_record = recovered_record.expect("live record after recovery");
+    assert_eq!(recovered_record.record_id, failed_record_id);
+    assert_eq!(recovered_record.text, "The east bell rings at dawn.");
 }

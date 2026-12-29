@@ -115,6 +115,8 @@ pub use memory::{
 /// (NXM-5 Task 2 fix round 2, finding F1). Test builds only.
 #[cfg(feature = "test-hooks")]
 pub use memory::{MemoryReviewPause, MemoryReviewRendezvous};
+/// Test-only `MindCore` workflow binding surface (`test-hooks`).
+#[cfg(any(test, feature = "test-hooks"))]
 pub use memory_workflows::{NexusWorkflowBinding, StagedIntent};
 
 #[cfg(feature = "execution")]

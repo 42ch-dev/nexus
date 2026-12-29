@@ -8,10 +8,12 @@
 //! transaction from the binding's slot so the workflow engine drives the same
 //! legs.
 
+#![cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_creator_memory::journal::{EffectPublisher, RECOVERY_BOUND};
+use nexus_creator_memory::journal::EffectPublisher;
 use nexus_creator_memory::workflows::{
     append_cognition_record, carrier_record_violation, carrier_records, page_fact, vectors,
     AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState, CaptureOutcome,
@@ -24,7 +26,7 @@ use nexus_creator_memory::workflows::{
     ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId, SpiError,
     SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
 };
-use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
+use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryRecord, KnowledgeOwnerRef};
 use nexus_local_db::kb_store::{
     cas_update_key_block_fields, get_knowledge_entry_in_tx, CasKeyBlockFieldUpdate,
 };
@@ -77,14 +79,33 @@ impl NexusWorkflowBinding {
     /// Lend the caller's transaction to the binding for one workflow call.
     ///
     /// The caller keeps ownership: reclaim it with [`Self::take_transaction`]
-    /// and finish it on the caller's own boundary.
-    pub async fn lend_transaction(&self, tx: Transaction<'static, Sqlite>) {
-        *self.inner.lent.lock().await = Some(tx);
+    /// and finish it on the caller's own boundary. Lending starts a new
+    /// transaction scope and drops any staged intents left by the previous one.
+    ///
+    /// # Errors
+    /// Refuses, dropping (rolling back) the offered transaction, when a
+    /// transaction is already lent; the lent slot is left untouched.
+    pub async fn lend_transaction(&self, tx: Transaction<'static, Sqlite>) -> Result<(), SpiError> {
+        let mut lent = self.inner.lent.lock().await;
+        if lent.is_some() {
+            return Err(internal(
+                "a caller transaction is already lent to this workflow binding".to_owned(),
+            ));
+        }
+        self.clear_staged();
+        *lent = Some(tx);
+        drop(lent);
+        Ok(())
     }
 
     /// Reclaim the transaction lent for the last workflow call.
+    ///
+    /// Reclaiming ends the transaction scope and drops any staged intents not
+    /// already drained, so a rolled-back transaction leaves nothing publishable.
     pub async fn take_transaction(&self) -> Option<Transaction<'static, Sqlite>> {
-        self.inner.lent.lock().await.take()
+        let tx = self.inner.lent.lock().await.take();
+        self.clear_staged();
+        tx
     }
 
     /// The authorized recall page of `request`, read through `memory.recall`
@@ -214,6 +235,8 @@ impl NexusWorkflowBinding {
             ));
         }
         let knowledge = release_knowledge(expected)?;
+        // Cache-only: a refused identity hash and a refused vector write below
+        // are both a miss, never a refused release.
         let identity_hash = identity
             .filter(|_| !fills.is_empty())
             .and_then(|identity| vector_identity(identity).ok());
@@ -634,6 +657,9 @@ impl NexusWorkflowBinding {
     }
 
     /// Drain the journal intents staged by absorb review/update calls.
+    ///
+    /// Drain before [`Self::take_transaction`]: reclaiming the transaction
+    /// clears anything left in the buffer.
     #[must_use]
     pub fn take_staged_intents(&self) -> Vec<StagedIntent> {
         std::mem::take(
@@ -645,20 +671,46 @@ impl NexusWorkflowBinding {
         )
     }
 
-    /// Publish one staged intent's targets through the host's existing
-    /// [`EffectPublisher`]. Call only after the staging transaction committed.
+    /// Verify that the staged intent's `memory_journal` row is still `pending`
+    /// on the caller's transaction (a deferred read transaction), then publish
+    /// its targets through the host's existing [`EffectPublisher`]. The file
+    /// I/O runs with no write transaction open; settle the intent afterwards
+    /// on a fresh transaction with [`Self::settle_staged`].
+    ///
+    /// Returns `false`, publishing nothing, when the row is absent or no longer
+    /// pending — a rolled-back staging transaction leaves no orphan files.
     ///
     /// # Errors
-    /// Reports the publisher's failure; the journal row stays pending.
+    /// Propagates the journal read failure or the publisher's failure; the
+    /// journal row stays pending.
     pub async fn publish_staged(
         &self,
+        tx: &mut Transaction<'_, Sqlite>,
         publisher: &dyn EffectPublisher,
         intent: &StagedIntent,
-    ) -> Result<(), SpiError> {
+    ) -> Result<bool, SpiError> {
+        let pending: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM memory_journal \
+             WHERE receipt_id = ? AND space_id = ? AND state = 'pending' LIMIT 1",
+        )
+        .bind(&intent.receipt_id)
+        .bind(&intent.space_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "staged intent {} could not be verified: {error}",
+                intent.receipt_id
+            ))
+        })?;
+        if pending.is_none() {
+            return Ok(false);
+        }
         publisher
             .publish(&intent.receipt_id, &intent.targets)
             .await
-            .map_err(|error| internal(format!("memory file publication failed: {error}")))
+            .map_err(|error| internal(format!("memory file publication failed: {error}")))?;
+        Ok(true)
     }
 
     /// Settle one published journal intent on the caller's settlement
@@ -682,74 +734,6 @@ impl NexusWorkflowBinding {
             SpokeResult::Ok(_) => Ok(()),
             SpokeResult::Reject(reject) => Err(SpiError::Settlement(reject)),
         }
-    }
-
-    /// Recover unsettled journal intents for `space_id`: read them from
-    /// `memory_journal` on the caller's transaction (tx2), publish through the
-    /// existing publisher, and settle each with `settle_journal` in the same
-    /// caller transaction.
-    ///
-    /// # Errors
-    /// Propagates the scan, publication or settlement failure; an intent whose
-    /// publication failed stays pending.
-    pub async fn recover_journal(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        space_id: &str,
-        publisher: &dyn EffectPublisher,
-    ) -> Result<usize, SpiError> {
-        let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT receipt_id FROM memory_journal \
-             WHERE space_id = ? AND state NOT IN ('applied', 'quarantined') \
-             ORDER BY seq LIMIT ?",
-        )
-        .bind(space_id)
-        .bind(RECOVERY_BOUND)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(|error| internal(format!("memory journal recovery scan failed: {error}")))?;
-        let mut recovered = 0;
-        for (receipt_id,) in rows {
-            let Some(intent) = SqliteMemoryRepository
-                .journal_by_receipt(tx, &receipt_id)
-                .await
-                .map_err(|error| {
-                    internal(format!(
-                        "memory journal intent {receipt_id} could not be read: {error}"
-                    ))
-                })?
-            else {
-                continue;
-            };
-            if intent.state != "pending" {
-                let mut row = intent.clone();
-                "pending".clone_into(&mut row.state);
-                row.updated_at = timestamp();
-                let observed = intent.state.clone();
-                let moved = SqliteMemoryRepository
-                    .update_journal_intent(tx, &row, &observed)
-                    .await
-                    .map_err(|error| {
-                        internal(format!(
-                            "memory journal intent {receipt_id} could not be reset: {error}"
-                        ))
-                    })?;
-                if !moved {
-                    continue;
-                }
-            }
-            publisher
-                .recover(&intent.receipt_id, &intent.targets)
-                .await
-                .map_err(|error| {
-                    internal(format!(
-                        "memory journal intent {receipt_id} could not be published: {error}"
-                    ))
-                })?;
-            self.settle_staged(tx, space_id, &intent.receipt_id).await?;
-            recovered += 1;
-        }
-        Ok(recovered)
     }
 
     /// Revalidate every cited record on `tx`: the same live revision the
@@ -799,6 +783,14 @@ impl NexusWorkflowBinding {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(intent);
+    }
+
+    fn clear_staged(&self) {
+        self.inner
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     /// Store every warmed vector for `space_id` under `identity` on the
@@ -860,9 +852,16 @@ impl NexusWorkflowBinding {
     /// and the holder carrier's current-view cognition records, on the caller's
     /// transaction.
     ///
+    /// Rechecks the caller's live `recall` and `knowledge_read` grants on
+    /// `space_id`, withholds an unsettled subject (or the whole space when no
+    /// subject is named), and binds the holder to a live world-owned carrier.
+    /// Nexus has one local memory space; `knowledge_read` is the space-level
+    /// read authority for the carrier.
+    ///
     /// # Errors
     /// Propagates the adapter's admission/withholding refusal, refuses a
-    /// malformed holder or missing carrier, and surfaces a decode failure.
+    /// malformed holder, an unsettled intent or a non-live/non-world carrier,
+    /// and surfaces a decode failure.
     pub async fn deliberate_snapshot(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -873,6 +872,11 @@ impl NexusWorkflowBinding {
         max_items: u64,
     ) -> Result<DeliberateSnapshot, SpiError> {
         validate_carrier_holder(holder)?;
+        self.inner
+            .adapter
+            .require_space_grants(tx, principal, space_id, &["recall", "knowledge_read"])
+            .await?;
+        withhold_if_unsettled(tx, space_id, subject_id).await?;
         let records = if let Some(subject_id) = subject_id {
             let body = ready(
                 self.inner
@@ -892,21 +896,11 @@ impl NexusWorkflowBinding {
             )?;
             decode_records(body)?
         } else {
-            self.inner
-                .adapter
-                .require_space_grants(tx, principal, space_id, &["recall"])
-                .await?;
             Vec::new()
         };
         let record = read_carrier(tx, holder.id.as_str()).await?;
+        let (record, _) = bind_carrier(record, holder.id.as_str())?;
         let carrier = knowledge_record_to_spoke(&record);
-        if carrier.entry_id != holder.id.as_str() {
-            return Err(internal(format!(
-                "carrier {} does not match holder {}",
-                carrier.entry_id,
-                holder.id.as_str()
-            )));
-        }
         Ok(DeliberateSnapshot {
             records,
             cognition: carrier_records(&carrier),
@@ -918,17 +912,24 @@ impl NexusWorkflowBinding {
     /// its history row, carrier head, modules current view and revision CAS on
     /// the caller's transaction.
     ///
+    /// Rechecks the caller's live `recall` and `knowledge_write` grants on
+    /// `space_id` (a `knowledge_read` grant never substitutes for
+    /// `knowledge_write`), withholds an unsettled subject or space, and binds
+    /// the holder to a live world-owned carrier. Nexus has one local memory
+    /// space; the `knowledge_write` grant is its space-level write authority.
+    ///
     /// # Errors
-    /// Propagates the citation conflict, validation refusal, carrier conflict or
-    /// storage failure; a stale carrier revision is a retryable
-    /// `REVISION_CONFLICT` raised before any write.
+    /// Propagates the admission/withholding refusal, the citation conflict,
+    /// validation refusal, carrier conflict or storage failure; a stale carrier
+    /// revision is a retryable `REVISION_CONFLICT` raised by the carrier CAS
+    /// before any history or head write.
     #[allow(clippy::too_many_arguments)]
     pub async fn commit_cognition(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         principal: &Principal,
         space_id: &str,
-        _subject_id: Option<&str>,
+        subject_id: Option<&str>,
         holder: &CognitionReference,
         expected_carrier_revision: u64,
         record: Value,
@@ -952,22 +953,16 @@ impl NexusWorkflowBinding {
         if let Some(violation) = carrier_record_violation(&record, holder.id.as_str()) {
             return Err(SpiError::InvalidInput(violation));
         }
+        self.inner
+            .adapter
+            .require_space_grants(tx, principal, space_id, &["recall", "knowledge_write"])
+            .await?;
+        withhold_if_unsettled(tx, space_id, subject_id).await?;
         self.revalidate_cited(tx, principal, space_id, cited)
             .await?;
         let carrier_id = holder.id.as_str();
         let stored = read_carrier(tx, carrier_id).await?;
-        let current = stored.revision.unwrap_or(0);
-        if current != expected_carrier_revision {
-            return Err(revision_conflict(&format!(
-                "carrier {carrier_id} moved to revision {current}, the verdict was derived \
-                 from {expected_carrier_revision}; retry the deliberation"
-            )));
-        }
-        let world_id = stored.owner.world_id().ok_or_else(|| {
-            internal(format!(
-                "carrier {carrier_id} is not a world-owned knowledge entry"
-            ))
-        })?;
+        let (stored, world_id) = bind_carrier(stored, carrier_id)?;
         let prior_shape = append_prior_shape(stored.modules.as_ref());
         let carrier = knowledge_record_to_spoke(&stored);
         let updated = append_cognition_record(&carrier, record.clone()).map_err(|error| {
@@ -996,7 +991,7 @@ impl NexusWorkflowBinding {
             tx,
             space_id,
             carrier_id,
-            world_id,
+            &world_id,
             expected_carrier_revision,
             record_id,
             &payload,
@@ -1021,6 +1016,29 @@ async fn persist_cognition_append(
     prior_shape: i64,
     modules_json: &str,
 ) -> Result<u64, SpiError> {
+    let expected_revision = i64::try_from(expected_carrier_revision).map_err(|_| {
+        internal(format!(
+            "carrier revision {expected_carrier_revision} is out of range"
+        ))
+    })?;
+    let fields = CasKeyBlockFieldUpdate {
+        modules_json: Some(Some(modules_json)),
+        ..CasKeyBlockFieldUpdate::default()
+    };
+    // The carrier CAS is the stale guard: it runs before any history or head
+    // write so a stale revision leaves every row unchanged.
+    let revision =
+        cas_update_key_block_fields(tx, carrier_id, expected_revision, world_id, &fields)
+            .await
+            .map_err(|error| match error {
+                LocalDbError::VersionMismatch { .. } => revision_conflict(&format!(
+                    "carrier {carrier_id} moved while the cognition append was settling; \
+                 retry the deliberation"
+                )),
+                other => internal(format!(
+                    "carrier {carrier_id} could not be updated: {other}"
+                )),
+            })?;
     let head: Option<i64> = sqlx::query_scalar(
         "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
     )
@@ -1033,7 +1051,22 @@ async fn persist_cognition_append(
             "carrier head {carrier_id} could not be read: {error}"
         ))
     })?;
-    let append_seq = head.map_or(1, |head| head + 1);
+    let max_existing: Option<i64> = sqlx::query_scalar(
+        "SELECT MAX(append_seq) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(collection)
+    .bind(carrier_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        internal(format!(
+            "carrier records {carrier_id} could not be read: {error}"
+        ))
+    })?;
+    let append_seq = head
+        .unwrap_or(0)
+        .max(max_existing.unwrap_or(0))
+        .saturating_add(1);
     let written = sqlx::query(
         "INSERT INTO cognition_records \
          (collection, entry_id, append_seq, record_id, payload, append_prior_shape) \
@@ -1075,26 +1108,7 @@ async fn persist_cognition_append(
             "carrier head {carrier_id} could not be written: {error}"
         ))
     })?;
-    let expected_revision = i64::try_from(expected_carrier_revision).map_err(|_| {
-        internal(format!(
-            "carrier revision {expected_carrier_revision} is out of range"
-        ))
-    })?;
-    let fields = CasKeyBlockFieldUpdate {
-        modules_json: Some(Some(modules_json)),
-        ..CasKeyBlockFieldUpdate::default()
-    };
-    cas_update_key_block_fields(tx, carrier_id, expected_revision, world_id, &fields)
-        .await
-        .map_err(|error| match error {
-            LocalDbError::VersionMismatch { .. } => revision_conflict(&format!(
-                "carrier {carrier_id} moved while the cognition append was settling; \
-                 retry the deliberation"
-            )),
-            other => internal(format!(
-                "carrier {carrier_id} could not be updated: {other}"
-            )),
-        })
+    Ok(revision)
 }
 
 #[async_trait]
@@ -1387,6 +1401,81 @@ const fn not_authorized(message: String) -> SpiError {
     })
 }
 
+/// `MindCore`'s subject withholding refusal: terminal `INTERNAL_ERROR`
+/// carrying only `reason = UNRECONCILED` and the subject id.
+fn unreconciled(subject_id: &str) -> SpiError {
+    let mut details = Map::new();
+    details.insert(
+        "reason".to_owned(),
+        Value::String("UNRECONCILED".to_owned()),
+    );
+    details.insert(
+        "subject_id".to_owned(),
+        Value::String(subject_id.to_owned()),
+    );
+    SpiError::Settlement(SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "subject content is withheld until its durable intents settle".to_owned(),
+        details: Some(details),
+    })
+}
+
+/// `MindCore`'s space-level withholding refusal: terminal `INTERNAL_ERROR`
+/// carrying only `reason = UNRECONCILED` and the space id.
+fn unreconciled_space(space_id: &str) -> SpiError {
+    let mut details = Map::new();
+    details.insert(
+        "reason".to_owned(),
+        Value::String("UNRECONCILED".to_owned()),
+    );
+    details.insert("space_id".to_owned(), Value::String(space_id.to_owned()));
+    SpiError::Settlement(SpokeReject {
+        code: SpokeRejectCode::InternalError,
+        message: "space content is withheld until its durable intents settle".to_owned(),
+        details: Some(details),
+    })
+}
+
+/// Refuse while an unsettled `memory_journal` intent exists for the subject, or
+/// for the whole space when no subject is named, on the caller's transaction.
+async fn withhold_if_unsettled(
+    tx: &mut Transaction<'_, Sqlite>,
+    space_id: &str,
+    subject_id: Option<&str>,
+) -> Result<(), SpiError> {
+    let unsettled: Option<i64> = match subject_id {
+        Some(subject_id) => sqlx::query_scalar(
+            "SELECT 1 FROM memory_journal \
+             WHERE space_id = ? AND subject_id = ? AND state <> 'applied' LIMIT 1",
+        )
+        .bind(space_id)
+        .bind(subject_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "memory journal withhold for subject {subject_id} could not be read: {error}"
+            ))
+        })?,
+        None => sqlx::query_scalar(
+            "SELECT 1 FROM memory_journal \
+             WHERE space_id = ? AND state <> 'applied' LIMIT 1",
+        )
+        .bind(space_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "memory journal withhold for space {space_id} could not be read: {error}"
+            ))
+        })?,
+    };
+    if unsettled.is_some() {
+        return Err(subject_id.map_or_else(|| unreconciled_space(space_id), unreconciled));
+    }
+    Ok(())
+}
+
 fn no_lent_transaction() -> SpiError {
     internal("no caller transaction is lent to this workflow binding".to_owned())
 }
@@ -1403,6 +1492,35 @@ fn validate_carrier_holder(holder: &CognitionReference) -> Result<(), SpiError> 
         holder.namespace.as_str(),
         holder.id.as_str()
     )))
+}
+
+/// Require the carrier row to be live, world-owned and keyed by `holder_id`,
+/// returning its world id for the world-scoped CAS predicate.
+fn bind_carrier(
+    record: KnowledgeEntryRecord,
+    holder_id: &str,
+) -> Result<(KnowledgeEntryRecord, String), SpiError> {
+    if record.entry_id != holder_id {
+        return Err(internal(format!(
+            "carrier {} does not match holder {holder_id}",
+            record.entry_id
+        )));
+    }
+    if matches!(record.status.as_str(), "deleted" | "merged" | "deprecated") {
+        return Err(SpiError::InvalidInput(format!(
+            "carrier {holder_id} is {}, not a live knowledge entry",
+            record.status
+        )));
+    }
+    let world_id = match &record.owner {
+        KnowledgeOwnerRef::World(world_id) => world_id.clone(),
+        _ => {
+            return Err(internal(format!(
+                "carrier {holder_id} is not a world-owned knowledge entry"
+            )))
+        }
+    };
+    Ok((record, world_id))
 }
 
 async fn read_carrier(

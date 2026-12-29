@@ -428,11 +428,14 @@ impl CoreService {
         &self.inner.pool
     }
 
-    /// The Nexus `WorkflowBinding` for `MindCore`'s settlement workflows.
+    /// The Nexus `WorkflowBinding` for `MindCore`'s settlement workflows, for
+    /// crate-external integration tests only.
     ///
     /// The binding holds no connection pool: the caller opens its own write
     /// transaction on the guarded workspace pool, lends it for the workflow
-    /// call, and keeps its completion boundary.
+    /// call, and keeps its completion boundary. Compiled out of a production
+    /// build like [`Self::pool`]; its consumers are the test slice only.
+    #[cfg(any(test, feature = "test-hooks"))]
     #[must_use]
     pub fn workflow_binding(&self) -> crate::NexusWorkflowBinding {
         crate::NexusWorkflowBinding::new()
