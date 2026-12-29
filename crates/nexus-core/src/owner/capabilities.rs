@@ -1164,12 +1164,16 @@ async fn execute_read_file(
 
 /// Derive the trusted runtime-lock holder of a tool request.
 ///
-/// The trust root is the server-recorded in-flight host session id of a
-/// running schedule run: `req.session_id` resolves to
-/// `daemon:schedule:<schedule_id>` only when a running `creator_schedules`
-/// row for the active creator has a joined `orchestration_sessions` row whose
-/// `run_state_json` records that host session id. `caller_kind` is
-/// self-reported and ignored; every other request yields `None`.
+/// The trust root is server-side only: `ExecutionHandle::execute_tool` (the
+/// untrusted HTTP/NAPI/agent-host ingress) strips any caller-supplied
+/// `caller_kind` and `session_id`, and only the internal
+/// `ExecutionHandle::execute_schedule_tool` injects the server-resolved
+/// in-flight host session id of the active running schedule run. This lookup
+/// then verifies that session id against the running `creator_schedules` row:
+/// `req.session_id` resolves to `daemon:schedule:<schedule_id>` only when a
+/// running `creator_schedules` row for the active creator has a joined
+/// `orchestration_sessions` row whose `run_state_json` records that host
+/// session id. `caller_kind` is ignored; every other request yields `None`.
 async fn trusted_holder_for_request(
     req: &ToolsApi,
     context: &ToolContext,

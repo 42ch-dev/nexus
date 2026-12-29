@@ -126,14 +126,17 @@ pub(crate) struct WorkArtifactWrite<'a> {
     /// caller's buffer without a copy at the port boundary.
     pub(crate) content: String,
     /// The calling critical section's own runtime-lock holder, when it has
-    /// one; `None` for every other caller. It is derived from the request's
-    /// `session_id` only when that value is the server-recorded in-flight host
-    /// session id of a running schedule run (`orchestration_sessions`
-    /// `run_state_json` `in_flight.host_session_id`), never from the
-    /// self-reported `caller_kind` or the public
-    /// `creator_schedules.current_session_id`. The port reuses the recorded
-    /// holder only when it equals this trusted value, and otherwise treats
-    /// any recorded holder as foreign. Reuse assumes the owning run's
+    /// one; `None` for every other caller. The identity is server-side only:
+    /// `ExecutionHandle::execute_tool` strips any caller-supplied
+    /// `caller_kind`/`session_id`, and only the internal
+    /// `ExecutionHandle::execute_schedule_tool` injects the server-recorded
+    /// in-flight host session id of the active running schedule run
+    /// (`orchestration_sessions` `run_state_json`
+    /// `in_flight.host_session_id`), which the lookup verifies against the
+    /// running schedule row — never the self-reported `caller_kind` or the
+    /// public `creator_schedules.current_session_id`. The port reuses the
+    /// recorded holder only when it equals this trusted value, and otherwise
+    /// treats any recorded holder as foreign. Reuse assumes the owning run's
     /// critical section holds the recorded holder; a concurrent release or
     /// TTL takeover between the holder read and the write is the same
     /// accepted single-writer assumption as `reconcile`.

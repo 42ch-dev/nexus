@@ -79,7 +79,7 @@ use crate::owner::lifecycle::ExecutionHandle;
 use crate::principal::Principal;
 use crate::PresetError;
 use nexus_contracts::generated::core::core_tool_execute_response::CoreToolExecuteResponse;
-use nexus_contracts::ToolsApi;
+use nexus_contracts::{ToolsApi, ToolsApiCallerKind};
 use nexus_execution::run_events::{PageError, PullOutcome, SubscribeError, WorkflowSubscription};
 use nexus_execution::workflow::{RunControlError, RunEventPort, RunSignal};
 
@@ -766,14 +766,71 @@ impl ExecutionHandle {
     /// the SAME admission pipeline, dispatch and audit the transport runs —
     /// so a non-HTTP caller gets identical refusals, including the audit row.
     ///
+    /// This is the untrusted wire ingress (NAPI/HTTP/agent-host): caller-
+    /// supplied `caller_kind` and `session_id` are stripped before dispatch so
+    /// they cannot influence the trusted runtime-lock holder. The schedule
+    /// identity is injected only by [`Self::execute_schedule_tool`].
+    ///
     /// # Errors
     /// `Closing` when the owner is shutting down; otherwise the dispatch
     /// refusal (`Coded` carries the retained lowercase wire code).
     pub async fn execute_tool(
         &self,
         principal: &Principal,
-        request: ToolsApi,
+        mut request: ToolsApi,
     ) -> CoreResult<CoreToolExecuteResponse> {
+        request.caller_kind = None;
+        request.session_id = None;
+        self.dispatch_tool_request(principal, &request).await
+    }
+
+    /// Dispatch one host tool on behalf of the internal schedule runner.
+    ///
+    /// Internal schedule dispatch only, never wire-exposed: resolves the
+    /// active running schedule run's server-recorded in-flight host session
+    /// id for the admitted creator and injects it as the request's schedule
+    /// identity, so the capability spine derives the owning
+    /// `daemon:schedule:<schedule_id>` runtime-lock holder. With no running
+    /// schedule run carrying an in-flight host session, both identity fields
+    /// are cleared and the request dispatches as an ordinary caller.
+    ///
+    /// # Errors
+    /// `Closing` when the owner is shutting down; otherwise the dispatch
+    /// refusal (`Coded` carries the retained lowercase wire code).
+    pub async fn execute_schedule_tool(
+        &self,
+        principal: &Principal,
+        mut request: ToolsApi,
+    ) -> CoreResult<CoreToolExecuteResponse> {
+        let context = self.admit_tool_dispatch(principal)?;
+        let active = nexus_local_db::runtime_lock::active_schedule_run(
+            context.pool(),
+            principal.creator_id(),
+        )
+        .await
+        .map_err(|e| CoreError::Internal {
+            category: format!("DATABASE_ERROR: active schedule run lookup failed: {e}"),
+        })?;
+        match active {
+            Some((_holder, host_session_id)) => {
+                request.caller_kind = Some(ToolsApiCallerKind::Schedule);
+                request.session_id = Some(host_session_id);
+            }
+            None => {
+                request.caller_kind = None;
+                request.session_id = None;
+            }
+        }
+        let value = crate::owner::capabilities::execute_tool(&context, &request).await?;
+        Ok(CoreToolExecuteResponse {
+            success: true,
+            result: value,
+        })
+    }
+
+    /// Admit the principal and build the tool context shared by both tool
+    /// entry points.
+    fn admit_tool_dispatch(&self, principal: &Principal) -> CoreResult<ToolContext> {
         self.ensure_admitting()?;
         if principal.creator_id().trim().is_empty() {
             return Err(CoreError::Forbidden {
@@ -781,8 +838,17 @@ impl ExecutionHandle {
             });
         }
         self.linked_core()?.verify_principal(principal)?;
-        let context = self.tool_context()?;
-        let value = crate::owner::capabilities::execute_tool(&context, &request).await?;
+        self.tool_context()
+    }
+
+    /// Dispatch an already-identity-scoped tool request through the spine.
+    async fn dispatch_tool_request(
+        &self,
+        principal: &Principal,
+        request: &ToolsApi,
+    ) -> CoreResult<CoreToolExecuteResponse> {
+        let context = self.admit_tool_dispatch(principal)?;
+        let value = crate::owner::capabilities::execute_tool(&context, request).await?;
         Ok(CoreToolExecuteResponse {
             success: true,
             result: value,
@@ -2417,4 +2483,316 @@ fn active_peer_ids() -> Vec<String> {
     let mut ordered: Vec<String> = ids.drain().collect();
     ordered.sort();
     ordered
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::owner::RunnerDeps;
+    use crate::service::{CoreAccess, CoreOpenOptions, CoreService};
+    use sqlx::SqlitePool;
+    use tempfile::TempDir;
+
+    const CREATOR: &str = "ctr_test";
+    const WORK_ID: &str = "wrk_demo";
+    const WORK_REF: &str = "demo";
+
+    /// Deterministic no-model provider port: these cases exercise the tool
+    /// ingress, never a provider effect.
+    struct NullProvider;
+
+    #[async_trait::async_trait]
+    impl nexus_provider_ports::ProviderPort for NullProvider {
+        async fn call(
+            &self,
+            _request: nexus_contracts::ProviderCall,
+        ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderReply> {
+            Err(nexus_contracts::CoreError {
+                code: nexus_contracts::CoreErrorCode::Internal,
+                message: "null provider: no live model in this test".to_string(),
+                details: serde_json::Map::default(),
+                http_status: Some(500),
+            })
+        }
+
+        async fn next(
+            &self,
+            operation_id: String,
+            _max_events: u32,
+            _max_bytes: u32,
+        ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderEventBatch> {
+            Ok(nexus_contracts::ProviderEventBatch {
+                operation_id,
+                events: vec![],
+                has_more: false,
+                gap: None,
+            })
+        }
+    }
+
+    struct Fixture {
+        _tmp: TempDir,
+        workspace: TempDir,
+        core: CoreService,
+        handle: Arc<ExecutionHandle>,
+        principal: Principal,
+    }
+
+    async fn fixture() -> Fixture {
+        let tmp = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let home = tmp.path().join(".nexus42");
+        std::fs::create_dir_all(&home).expect("nexus home");
+        std::fs::write(
+            home.join("config.toml"),
+            format!(
+                "active_creator_id = \"{CREATOR}\"\n\
+                 [active_workspace_slug_by_creator]\n\"{CREATOR}\" = \"default\"\n"
+            ),
+        )
+        .expect("config");
+        std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
+            tmp.path(),
+            CREATOR,
+            "default",
+        ))
+        .expect("operational dir");
+        let db_path = nexus_home_layout::workspace_state_db_path(tmp.path(), CREATOR, "default");
+        {
+            let guarded = nexus_local_db::init_engine_pool(&db_path)
+                .await
+                .expect("engine pool");
+            nexus_local_db::ensure_creator_row(guarded.pool(), CREATOR, "Test")
+                .await
+                .expect("creator row");
+            nexus_local_db::works::create_work(
+                guarded.pool(),
+                &crate::owner::fixtures::work_record(
+                    WORK_ID,
+                    CREATOR,
+                    WORK_REF,
+                    "My Novel",
+                    "Write a great novel",
+                    "A sci-fi thriller",
+                ),
+            )
+            .await
+            .expect("works row");
+            guarded.pool().close().await;
+            nexus_local_db::writer_protocol::release_retained_writer_guards(&db_path);
+        }
+        let core = CoreService::open(CoreOpenOptions {
+            user_home: tmp.path().to_path_buf(),
+            access: CoreAccess::EngineOwner,
+        })
+        .await
+        .expect("engine-owner core open");
+        let handle = core
+            .start_execution(
+                Arc::new(NullProvider) as Arc<dyn nexus_provider_ports::ProviderPort>,
+                RunnerDeps {
+                    nexus_home: Some(home),
+                    workspace_root: Some(workspace.path().to_path_buf()),
+                    ..RunnerDeps::default()
+                },
+            )
+            .await
+            .expect("owner starts");
+        let principal = core.active_principal().await.expect("principal");
+        Fixture {
+            _tmp: tmp,
+            workspace,
+            core,
+            handle,
+            principal,
+        }
+    }
+
+    fn write_request(path: &str, content: &str) -> ToolsApi {
+        ToolsApi {
+            caller_kind: None,
+            parameters: serde_json::json!({ "path": path, "content": content }),
+            request_id: None,
+            session_id: None,
+            tool_name: "fs/write_text_file".to_string(),
+        }
+    }
+
+    async fn seed_schedule_run(
+        pool: &SqlitePool,
+        schedule_id: &str,
+        session_id: &str,
+        host_session_id: &str,
+    ) -> String {
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES (?, ?, 'test', 1, 'running', '{}', ?, ?, ?)",
+        )
+        .bind(session_id)
+        .bind(CREATOR)
+        .bind(
+            serde_json::json!({ "in_flight": { "host_session_id": host_session_id } }).to_string(),
+        )
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("session row");
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES (?, ?, 'test', 1, 'running', 'serial', 0, ?, ?, ?)",
+        )
+        .bind(schedule_id)
+        .bind(CREATOR)
+        .bind(session_id)
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("schedule row");
+        nexus_local_db::runtime_lock::schedule_holder(schedule_id)
+    }
+
+    async fn record_schedule_holder(pool: &SqlitePool, holder: &str) {
+        nexus_local_db::acquire_runtime_lock(
+            pool,
+            CREATOR,
+            WORK_ID,
+            holder,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+    }
+
+    async fn holder(pool: &SqlitePool) -> Option<String> {
+        sqlx::query_scalar("SELECT runtime_lock_holder FROM works WHERE work_id = ?")
+            .bind(WORK_ID)
+            .fetch_one(pool)
+            .await
+            .expect("holder read")
+    }
+
+    /// I-000760: the public wire ingress strips a caller-supplied schedule
+    /// identity, so a spoofed `caller_kind: schedule` + host/public session id
+    /// cannot reuse the recorded schedule holder — the write is refused
+    /// `work_locked` and lands no file.
+    #[tokio::test]
+    async fn execute_tool_strips_spoofed_schedule_identity() {
+        let f = fixture().await;
+        let recorded = seed_schedule_run(
+            f.core.pool(),
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
+        record_schedule_holder(f.core.pool(), &recorded).await;
+        let path = format!("Works/{WORK_REF}/Stories/ch1.md");
+
+        let mut spoofed_host = write_request(&path, "body");
+        spoofed_host.caller_kind = Some(ToolsApiCallerKind::Schedule);
+        spoofed_host.session_id = Some("host-sess-1".to_string());
+        let mut spoofed_public = write_request(&path, "body");
+        spoofed_public.caller_kind = Some(ToolsApiCallerKind::Schedule);
+        spoofed_public.session_id = Some("sess_run".to_string());
+
+        for request in [spoofed_host, spoofed_public] {
+            let error = f
+                .handle
+                .execute_tool(&f.principal, request)
+                .await
+                .expect_err("a spoofed schedule identity must not reuse the recorded holder");
+            match error {
+                CoreError::Forbidden { resource } => {
+                    assert!(resource.contains("work_locked"), "{resource}");
+                    assert!(resource.contains(&recorded), "{resource}");
+                }
+                other => panic!("expected Forbidden, got {other:?}"),
+            }
+            assert!(
+                !f.workspace.path().join(&path).exists(),
+                "the refused write lands no file"
+            );
+            assert_eq!(
+                holder(f.core.pool()).await.as_deref(),
+                Some(recorded.as_str()),
+                "the recorded holder is untouched"
+            );
+        }
+    }
+
+    /// The internal schedule dispatch injects the server-resolved in-flight
+    /// host session id, so the owning run writes under its recorded holder and
+    /// preserves it; with no active schedule run the injected identity is
+    /// cleared and a spoofed identity is still refused.
+    #[tokio::test]
+    async fn execute_schedule_tool_injects_the_active_schedule_identity() {
+        let f = fixture().await;
+        let recorded = seed_schedule_run(
+            f.core.pool(),
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
+        record_schedule_holder(f.core.pool(), &recorded).await;
+        let path = format!("Works/{WORK_REF}/Stories/ch1.md");
+        let mut request = write_request(&path, "chapter body");
+        request.caller_kind = Some(ToolsApiCallerKind::Schedule);
+        request.session_id = Some("sess_run".to_string());
+
+        let response = f
+            .handle
+            .execute_schedule_tool(&f.principal, request)
+            .await
+            .expect("the owning schedule dispatch writes under its holder");
+        assert!(response.success);
+        assert_eq!(
+            std::fs::read_to_string(f.workspace.path().join(&path)).expect("read"),
+            "chapter body"
+        );
+        assert_eq!(
+            holder(f.core.pool()).await.as_deref(),
+            Some(recorded.as_str()),
+            "the schedule holder is preserved"
+        );
+
+        sqlx::query("UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = ?")
+            .bind("SCH20260611120000")
+            .execute(f.core.pool())
+            .await
+            .expect("complete schedule");
+        let second_path = format!("Works/{WORK_REF}/Stories/ch2.md");
+        let mut spoofed = write_request(&second_path, "more body");
+        spoofed.caller_kind = Some(ToolsApiCallerKind::Schedule);
+        spoofed.session_id = Some("host-sess-1".to_string());
+        let error = f
+            .handle
+            .execute_schedule_tool(&f.principal, spoofed)
+            .await
+            .expect_err("no active schedule run means no injected schedule identity");
+        match error {
+            CoreError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !f.workspace.path().join(&second_path).exists(),
+            "the refused write lands no file"
+        );
+        assert_eq!(
+            holder(f.core.pool()).await.as_deref(),
+            Some(recorded.as_str()),
+            "the recorded holder is untouched"
+        );
+    }
 }

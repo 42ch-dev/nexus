@@ -33,6 +33,60 @@ pub fn schedule_holder(schedule_id: &str) -> String {
     format!("{SCHEDULE_HOLDER_PREFIX}{schedule_id}")
 }
 
+/// Every running schedule run for `creator_id` that records an in-flight host
+/// session id, newest-updated first with `schedule_id` as a deterministic
+/// tie-break.
+async fn running_schedule_runs(
+    pool: &SqlitePool,
+    creator_id: &str,
+) -> Result<Vec<(String, String)>, LocalDbError> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT s.schedule_id, CAST(o.run_state_json AS TEXT) \
+         FROM creator_schedules s \
+         JOIN orchestration_sessions o ON o.session_id = s.current_session_id \
+         WHERE s.creator_id = ? AND s.status = 'running' \
+           AND s.current_session_id IS NOT NULL \
+         ORDER BY s.updated_at DESC, s.schedule_id",
+    )
+    .bind(creator_id)
+    .fetch_all(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(schedule_id, run_state)| {
+            let state: serde_json::Value = serde_json::from_str(run_state.as_deref()?).ok()?;
+            let host_session_id = state
+                .pointer("/in_flight/host_session_id")
+                .and_then(serde_json::Value::as_str)?
+                .to_string();
+            Some((schedule_id, host_session_id))
+        })
+        .collect())
+}
+
+/// Resolve the active running schedule run for `creator_id`.
+///
+/// Returns `(daemon:schedule:<schedule_id>, in_flight.host_session_id)` for the
+/// newest running `creator_schedules` row whose joined `orchestration_sessions`
+/// row records an in-flight host session id in `run_state_json` — never the
+/// public `creator_schedules.current_session_id`. A creator with no running
+/// schedule run carrying an in-flight host session yields `None`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn active_schedule_run(
+    pool: &SqlitePool,
+    creator_id: &str,
+) -> Result<Option<(String, String)>, LocalDbError> {
+    Ok(running_schedule_runs(pool, creator_id)
+        .await?
+        .into_iter()
+        .next()
+        .map(|(schedule_id, host_session_id)| (schedule_holder(&schedule_id), host_session_id)))
+}
+
 /// Resolve the schedule-run holder bound to `session_id`.
 ///
 /// `session_id` is the server-recorded in-flight host session id of a running
@@ -52,25 +106,12 @@ pub async fn schedule_holder_for_run(
     creator_id: &str,
     session_id: &str,
 ) -> Result<Option<String>, LocalDbError> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT s.schedule_id, CAST(o.run_state_json AS TEXT) \
-         FROM creator_schedules s \
-         JOIN orchestration_sessions o ON o.session_id = s.current_session_id \
-         WHERE s.creator_id = ? AND s.status = 'running' \
-           AND s.current_session_id IS NOT NULL",
-    )
-    .bind(creator_id)
-    .fetch_all(pool)
-    .await
-    .map_err(LocalDbError::from)?;
-    Ok(rows.into_iter().find_map(|(schedule_id, run_state)| {
-        let state: serde_json::Value = serde_json::from_str(run_state.as_deref()?).ok()?;
-        (state
-            .pointer("/in_flight/host_session_id")
-            .and_then(serde_json::Value::as_str)
-            == Some(session_id))
-        .then(|| schedule_holder(&schedule_id))
-    }))
+    Ok(running_schedule_runs(pool, creator_id)
+        .await?
+        .into_iter()
+        .find_map(|(schedule_id, host_session_id)| {
+            (host_session_id == session_id).then(|| schedule_holder(&schedule_id))
+        }))
 }
 
 /// Read the Work's current runtime-lock holder, if any.
@@ -647,6 +688,85 @@ mod tests {
                 .unwrap(),
             None,
             "a non-running schedule yields no holder"
+        );
+    }
+
+    #[tokio::test]
+    async fn active_schedule_run_returns_the_running_run_with_an_in_flight_host_session() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_active', 'ctr_test', 'test', 1, 'running', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-active\"}}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH_ACTIVE', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_active', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A newer running schedule without an in-flight host session is not a
+        // dispatchable schedule run, so it must be skipped rather than shadow
+        // the run that has one.
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_no_flight', 'ctr_test', 'test', 1, 'running', '{}', '{}', ?, ?)",
+        )
+        .bind(now + 1)
+        .bind(now + 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH_NO_FLIGHT', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_no_flight', ?, ?)",
+        )
+        .bind(now + 1)
+        .bind(now + 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            Some((schedule_holder("SCH_ACTIVE"), "host-active".to_string())),
+            "the active running schedule run yields its holder and in-flight host session id"
+        );
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_other").await.unwrap(),
+            None,
+            "another creator has no active schedule run"
+        );
+
+        sqlx::query(
+            "UPDATE creator_schedules SET status = 'completed' WHERE schedule_id = 'SCH_ACTIVE'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            active_schedule_run(&pool, "ctr_test").await.unwrap(),
+            None,
+            "a non-running schedule yields no active run"
         );
     }
 
