@@ -517,6 +517,19 @@ async fn soul_narrative_scopes(env: &Env, character_id: &str) -> Vec<Option<Stri
     scopes
 }
 
+/// The SOUL-invalidation recovery row for one record, if still owed.
+async fn soul_invalidation_row(env: &Env, record_id: &str) -> Option<String> {
+    let pool = db_pool(env).await;
+    let key = format!("soul_invalidation:spc_local_default:{record_id}");
+    let value = sqlx::query_scalar("SELECT value FROM memory_provider_meta WHERE key = ?")
+        .bind(key)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    value
+}
+
 /// `(kind, scope_visibility, scope_context_id)` of one provider record.
 async fn record_placement(
     pool: &SqlitePool,
@@ -947,6 +960,201 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
         shared.fragments.len(),
         1,
         "one consistent state after the retry"
+    );
+}
+
+/// R4-F3: an indeterminate promotion refusal (`OutcomeUncertain`) can follow a
+/// committed tx1, so the recovery row must survive it and the retry must
+/// invalidate the old binding too. A definite pre-commit refusal owes no
+/// invalidation and clears the row.
+#[tokio::test]
+async fn uncertain_promotion_rejection_keeps_the_recovery_row_for_the_retry() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let character_id = env.character_id.clone();
+    let binding_id = env.binding_id.clone();
+
+    let unrelated_binding = core
+        .add_binding(
+            &principal,
+            character_id.clone(),
+            UNRELATED_WORLD.to_string(),
+            None,
+        )
+        .await
+        .expect("second binding")
+        .binding
+        .binding_id
+        .as_str()
+        .to_string();
+
+    core.capture_character_pending_review(
+        &principal,
+        character_id.clone(),
+        dto(capture_request("pend_uncertain", &binding_id)),
+    )
+    .await
+    .expect("capture");
+    core.review_character_memory(
+        &principal,
+        character_id.clone(),
+        dto::<ReviewCharacterMemoryRequest>(
+            serde_json::json!({ "binding_id": binding_id.clone() }),
+        ),
+    )
+    .await
+    .expect("review");
+    let fragment_id = core
+        .list_character_memory_fragments(
+            &principal,
+            character_id.clone(),
+            Some(binding_id.clone()),
+            50,
+            0,
+        )
+        .await
+        .expect("list binding fragments")
+        .fragments[0]
+        .fragment_id
+        .as_str()
+        .to_string();
+
+    seed_soul_narrative_cache(
+        &env,
+        &character_id,
+        &[
+            None,
+            Some(binding_id.as_str()),
+            Some(unrelated_binding.as_str()),
+        ],
+    )
+    .await;
+
+    // Block the publisher root so tx1 commits but publication fails
+    // (`OutcomeUncertain`), the exact window the recovery row protects.
+    let files_root =
+        nexus_home_layout::operational_workspace_dir(&env.user_home, CREATOR, "default")
+            .join(nexus_creator_memory::journal::FILES_DIR);
+    let backup = env.user_home.join("memory-store.bak");
+    std::fs::rename(&files_root, &backup).unwrap();
+    std::fs::write(&files_root, b"blocked").unwrap();
+
+    let failed = core
+        .promote_character_fragment(&principal, character_id.clone(), fragment_id.clone(), 0)
+        .await
+        .expect_err("the failed publication surfaces as uncertain");
+    assert!(
+        matches!(failed, CoreError::Internal { .. }),
+        "got {failed:?}"
+    );
+
+    let pool = db_pool(&env).await;
+    assert_eq!(
+        record_placement(&pool, &fragment_id).await,
+        Some(("fact".to_string(), "shared".to_string(), None)),
+        "tx1 committed before publication failed"
+    );
+    pool.close().await;
+    assert_eq!(
+        soul_invalidation_row(&env, &fragment_id).await.as_deref(),
+        Some(binding_id.as_str()),
+        "an uncertain rejection keeps the recovery row"
+    );
+
+    std::fs::remove_file(&files_root).unwrap();
+    std::fs::rename(&backup, &files_root).unwrap();
+
+    let retried = core
+        .promote_character_fragment(&principal, character_id.clone(), fragment_id.clone(), 1)
+        .await
+        .expect_err("re-promotion conflicts");
+    assert!(
+        matches!(&retried, CoreError::ActorConflict { code, .. } if code == "character_fragment_already_shared"),
+        "got {retried:?}"
+    );
+    assert_eq!(
+        soul_narrative_scopes(&env, &character_id).await,
+        vec![Some(unrelated_binding)],
+        "the retry invalidated the shared and old-binding scopes"
+    );
+    assert_eq!(
+        soul_invalidation_row(&env, &fragment_id).await,
+        None,
+        "the retry cleared the recovery row once the invalidation ran"
+    );
+}
+
+/// A definite pre-commit promotion refusal (`SubjectFenced`) owes no SOUL
+/// invalidation, so the recovery row is cleared.
+#[tokio::test]
+async fn definite_promotion_rejection_clears_the_recovery_row() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let character_id = env.character_id.clone();
+    let binding_id = env.binding_id.clone();
+
+    core.capture_character_pending_review(
+        &principal,
+        character_id.clone(),
+        dto(capture_request("pend_definite", &binding_id)),
+    )
+    .await
+    .expect("capture");
+    core.review_character_memory(
+        &principal,
+        character_id.clone(),
+        dto::<ReviewCharacterMemoryRequest>(
+            serde_json::json!({ "binding_id": binding_id.clone() }),
+        ),
+    )
+    .await
+    .expect("review");
+    let fragment_id = core
+        .list_character_memory_fragments(
+            &principal,
+            character_id.clone(),
+            Some(binding_id.clone()),
+            50,
+            0,
+        )
+        .await
+        .expect("list binding fragments")
+        .fragments[0]
+        .fragment_id
+        .as_str()
+        .to_string();
+
+    let pool = db_pool(&env).await;
+    sqlx::query(
+        "UPDATE memory_subjects SET status = 'fenced' \
+         WHERE space_id = 'spc_local_default' AND subject_id = ?",
+    )
+    .bind(legacy_character_subject_id(&character_id))
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let refused = core
+        .promote_character_fragment(&principal, character_id.clone(), fragment_id.clone(), 0)
+        .await
+        .expect_err("a fenced subject refuses the promotion before commit");
+    assert!(
+        matches!(refused, CoreError::Internal { .. }),
+        "got {refused:?}"
+    );
+
+    let pool = db_pool(&env).await;
+    assert_eq!(
+        record_placement(&pool, &fragment_id).await,
+        Some(("fact".to_string(), "context".to_string(), Some(binding_id))),
+        "the definite rejection wrote nothing"
+    );
+    pool.close().await;
+    assert_eq!(
+        soul_invalidation_row(&env, &fragment_id).await,
+        None,
+        "a definite pre-commit rejection clears the recovery row"
     );
 }
 /// Seed one binding-local provider `fact` with the given `nexus_legacy` block.

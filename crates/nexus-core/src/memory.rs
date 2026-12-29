@@ -1263,7 +1263,12 @@ impl MemoryAdapter {
         match self.port.promote_record(&self.principal, request).await {
             SpokeResult::Ok(_) => Ok(()),
             SpokeResult::Reject(reject) => {
-                let _ = self.port.clear_soul_invalidation(record_id).await;
+                // Only a definite pre-commit refusal proves no invalidation is
+                // owed; an indeterminate code (e.g. `OutcomeUncertain`) may
+                // follow a committed tx1, so the row stays for the retry (R4-F3).
+                if promotion_rejected_before_commit(reject.code) {
+                    let _ = self.port.clear_soul_invalidation(record_id).await;
+                }
                 Err(match reject.code {
                     SpokeRejectCode::NotFound
                         if self.proves(&reject, &[SpokeRejectCode::NotFound]) =>
@@ -1296,6 +1301,22 @@ impl MemoryAdapter {
             .await
             .map_err(|error| internal_err("memory_soul_invalidation", error))
     }
+}
+
+/// Whether a promotion refusal proves the provider rejected before commit, so
+/// the recorded SOUL-invalidation recovery row is not owed (R4-F3).
+const fn promotion_rejected_before_commit(code: SpokeRejectCode) -> bool {
+    matches!(
+        code,
+        SpokeRejectCode::NotFound
+            | SpokeRejectCode::NotAuthorized
+            | SpokeRejectCode::GrantRevoked
+            | SpokeRejectCode::InvalidInput
+            | SpokeRejectCode::RevisionConflict
+            | SpokeRejectCode::SpaceFrozen
+            | SpokeRejectCode::SubjectFenced
+            | SpokeRejectCode::IdempotencyConflict
+    )
 }
 
 /// A deterministic idempotency key for one memory write: `<op>:<digest>`.
