@@ -8,12 +8,16 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use async_trait::async_trait;
 use nexus_core::CoreService;
+use nexus_creator_memory::journal::{EffectPublisher, StagedFilePublisher};
 use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_creator_memory::workflows::{
-    page_fact, vectors, ContextPack, Embedder, EmbeddingIdentity, HostServices, KnowledgeReadPlan,
-    MemoryRecallRequest, MindCapabilities, Principal, RecordFill, RetainedRecord, SettledRecord,
-    SpiError, SpiMindWorkflows, WorkflowBinding,
+    page_fact, vectors, AbsorbCandidateOutcome, CandidateLifecycle, ContextPack, Embedder,
+    EmbeddingIdentity, HostServices, KnowledgeReadPlan, MemoryCaptureRequest, MemoryRecallRequest,
+    MindCapabilities, PolicyDecision, PolicyHook, Principal, Reasoner, RecordFill,
+    RetainedRecord, SettledRecord, SettlementDraft, SpiError, SpiMindWorkflows,
+    StructuredReasonRequest, WorkflowBinding,
 };
+use nexus_creator_memory::MemoryError;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas::{MemoryRecordsCreateRequest, MemorySubjectsEnsureRequest};
 use spoke_operations::{MemoryPort, SpokeResult};
@@ -618,4 +622,314 @@ async fn recall_context_revalidates_exact_vectors() {
         "settle_recall rewrites the cache row at the new revision"
     );
     assert_eq!(live_ids(&cold), live_ids(&after));
+}
+
+struct PromoteReasoner;
+
+#[async_trait]
+impl Reasoner for PromoteReasoner {
+    async fn reason_structured(
+        &self,
+        _request: StructuredReasonRequest<'_>,
+    ) -> Result<Value, SpiError> {
+        Ok(json!({ "action": "promote", "evidence_ids": [] }))
+    }
+}
+
+struct AutoSettlePolicy;
+
+#[async_trait]
+impl PolicyHook for AutoSettlePolicy {
+    async fn evaluate_settlement(
+        &self,
+        _draft: SettlementDraft<'_>,
+    ) -> Result<PolicyDecision, SpiError> {
+        Ok(PolicyDecision::AutoSettle)
+    }
+}
+
+struct RecordingPublisher {
+    inner: StagedFilePublisher,
+    calls: StdMutex<Vec<(String, Vec<Value>)>>,
+    fail: bool,
+}
+
+impl RecordingPublisher {
+    fn new(root: PathBuf, fail: bool) -> Self {
+        Self {
+            inner: StagedFilePublisher::new(root),
+            calls: StdMutex::new(Vec::new()),
+            fail,
+        }
+    }
+
+    fn take_calls(&self) -> Vec<(String, Vec<Value>)> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+#[async_trait]
+impl EffectPublisher for RecordingPublisher {
+    async fn publish(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((receipt_id.to_owned(), effects.to_vec()));
+        if self.fail {
+            return Err(MemoryError::Journal(
+                "injected publication failure".to_owned(),
+            ));
+        }
+        self.inner.publish(receipt_id, effects).await
+    }
+
+    async fn recover(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((receipt_id.to_owned(), effects.to_vec()));
+        if self.fail {
+            return Err(MemoryError::Journal(
+                "injected recovery failure".to_owned(),
+            ));
+        }
+        self.inner.recover(receipt_id, effects).await
+    }
+}
+
+fn capture_request(key: &str, text: &str) -> MemoryCaptureRequest {
+    dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "content": { "text": text },
+        "capture_scope": { "visibility": "shared" },
+        "idempotency_key": key,
+        "extensions": {
+            "mindcore": {
+                "provenance_kind": "manual_note",
+                "author_id": CREATOR,
+                "note": "workflow test",
+            }
+        },
+    }))
+}
+
+async fn run_absorb(
+    env: &Env,
+    binding: &nexus_core::NexusWorkflowBinding,
+    engine: &SpiMindWorkflows,
+    reasoner: Option<&dyn Reasoner>,
+    policy: Option<&dyn PolicyHook>,
+    request: &MemoryCaptureRequest,
+) -> (Vec<AbsorbCandidateOutcome>, Transaction<'static, Sqlite>) {
+    let services = HostServices::single_threaded();
+    let capabilities = MindCapabilities {
+        embedder: None,
+        reasoner,
+        router: None,
+        policy_hook: policy,
+        services: &services,
+    };
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let result = engine.absorb(&env.admin, request, None, &capabilities).await;
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    match result {
+        Ok(outcomes) => (outcomes, tx),
+        Err(error) => {
+            let _ = tx.rollback().await;
+            panic!("absorb failed: {error:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn absorb_replays_and_recovers_journal() {
+    let env = setup().await;
+    let binding = env.core.workflow_binding();
+    let engine = SpiMindWorkflows::new(binding.clone());
+    let reasoner = PromoteReasoner;
+
+    // A capture whose absorb run holds the candidate pending records the
+    // durable decision marker and commits its receipt with the caller tx.
+    let pending_request = capture_request("k-absorb-pending", "The bell tower rings at noon.");
+    let (outcomes, tx) = run_absorb(
+        &env,
+        &binding,
+        &engine,
+        Some(&reasoner),
+        None,
+        &pending_request,
+    )
+    .await;
+    tx.commit().await.expect("caller commit");
+    let candidate_id = match &outcomes[..] {
+        [AbsorbCandidateOutcome::Pending { candidate_id }] => candidate_id.clone(),
+        other => panic!("expected one pending outcome, got {other:?}"),
+    };
+    let marker: (String, String) = sqlx::query_as(
+        "SELECT pending_candidate_ids_json, subject_id FROM memory_absorb_decisions \
+         WHERE space_id = ? AND idempotency_key = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind("k-absorb-pending")
+    .fetch_one(&env.pool)
+    .await
+    .expect("absorb decision marker");
+    assert_eq!(marker.1, SUBJECT);
+    let pending_ids: Vec<String> = serde_json::from_str(&marker.0).expect("pending ids");
+    assert_eq!(pending_ids, vec![candidate_id.clone()]);
+
+    // Replay reads the marker: capture reports the recorded Pending decision,
+    // and the engine reports the same Pending outcome without a new marker.
+    let body = serde_json::to_value(&pending_request).expect("rendered capture");
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let captured = WorkflowBinding::capture(&binding, &env.admin, &pending_request, &body)
+        .await
+        .expect("capture replay");
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+    assert!(captured.replayed, "same idempotency key replays");
+    assert_eq!(captured.candidates.len(), 1);
+    assert_eq!(captured.candidates[0].candidate_id, candidate_id);
+    assert_eq!(
+        captured.candidates[0].lifecycle,
+        CandidateLifecycle::PendingDecision
+    );
+
+    let (replayed, tx) = run_absorb(
+        &env,
+        &binding,
+        &engine,
+        Some(&reasoner),
+        None,
+        &pending_request,
+    )
+    .await;
+    tx.commit().await.expect("caller commit");
+    assert_eq!(
+        replayed,
+        vec![AbsorbCandidateOutcome::Pending {
+            candidate_id: candidate_id.clone(),
+        }]
+    );
+    let marker_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_absorb_decisions WHERE space_id = ?")
+            .bind(LOCAL_SPACE_ID)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(marker_count, 1, "a replay never writes a second marker");
+
+    // Auto-settled absorb stages its journal intent in the caller tx; the
+    // caller commits tx1, then publication and settlement run outside it.
+    let settle_request = capture_request("k-absorb-settle", "The north bell rings at midnight.");
+    let policy = AutoSettlePolicy;
+    let (settled, tx) = run_absorb(
+        &env,
+        &binding,
+        &engine,
+        Some(&reasoner),
+        Some(&policy),
+        &settle_request,
+    )
+    .await;
+    tx.commit().await.expect("caller commit");
+    let record_id = match &settled[..] {
+        [AbsorbCandidateOutcome::Settled { record_ids, .. }] => record_ids[0].clone(),
+        other => panic!("expected one settled outcome, got {other:?}"),
+    };
+    let staged = binding.take_staged_intents();
+    assert_eq!(staged.len(), 1, "review stages one journal intent");
+    let intent = staged[0].clone();
+    assert_eq!(intent.space_id, LOCAL_SPACE_ID);
+    assert!(!intent.targets.is_empty(), "staged targets are exposed");
+
+    let pending_state: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
+            .bind(&intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(pending_state, "pending");
+    let pending_receipt: String =
+        sqlx::query_scalar("SELECT status FROM memory_receipts WHERE receipt_id = ?")
+            .bind(&intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(pending_receipt, "pending");
+
+    // An injected publisher fails on publication; the intent stays pending.
+    let root = env._tmp.path().join("memory-store");
+    let failing = RecordingPublisher::new(root.clone(), true);
+    let error = binding
+        .publish_staged(&failing, &intent)
+        .await
+        .expect_err("injected publication failure");
+    assert!(matches!(error, SpiError::Settlement(_)));
+    assert_eq!(
+        failing.take_calls(),
+        vec![(intent.receipt_id.clone(), intent.targets.clone())],
+        "the publisher receives exactly the staged targets"
+    );
+    let still_pending: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
+            .bind(&intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(still_pending, "pending");
+
+    // Recovery on a caller settlement transaction publishes the same targets
+    // and settles the intent and its receipt together.
+    let recording = RecordingPublisher::new(root, false);
+    let mut tx = begin_immediate(&env.pool).await;
+    let recovered = binding
+        .recover_journal(&mut tx, LOCAL_SPACE_ID, &recording)
+        .await
+        .expect("journal recovery");
+    tx.commit().await.expect("settlement commit");
+    assert_eq!(recovered, 1);
+    assert_eq!(
+        recording.take_calls(),
+        vec![(intent.receipt_id.clone(), intent.targets.clone())],
+        "recovery publishes exactly the staged targets"
+    );
+    let applied: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE receipt_id = ?")
+            .bind(&intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, "applied");
+    let committed: String =
+        sqlx::query_scalar("SELECT status FROM memory_receipts WHERE receipt_id = ?")
+            .bind(&intent.receipt_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(committed, "committed");
+
+    // The settled record is readable through the binding.
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let record = WorkflowBinding::settled_record(&binding, &env.admin, LOCAL_SPACE_ID, &record_id)
+        .await
+        .expect("settled record read");
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+    let record = record.expect("live record after settlement");
+    assert_eq!(record.record_id, record_id);
+    assert_eq!(record.text, "The north bell rings at midnight.");
 }

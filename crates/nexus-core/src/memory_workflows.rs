@@ -11,14 +11,19 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use nexus_creator_memory::journal::{EffectPublisher, RECOVERY_BOUND};
 use nexus_creator_memory::workflows::{
-    page_fact, vectors, AbsorbSnapshot, CaptureOutcome, CitedRecord, EmbeddingIdentity,
-    KnowledgePack, KnowledgePin, KnowledgeReadPlan, MemoryAdapter, MemoryCandidatesDismissRequest,
-    MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryRecallRequest,
-    MemoryRecordsUpdateRequest, MemoryStage, PageFact, PageVector, PageVectors, Principal,
-    RecallSnapshot, RecordFill, RetainedRecord, SettledRecord, SettledRevision, SnapshotFact,
-    SpiError, WorkflowBinding,
+    page_fact, vectors, AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState,
+    CaptureOutcome, CapturedCandidate, CitedRecord, EmbeddingIdentity, KnowledgePack,
+    KnowledgePin, KnowledgeReadPlan, MemoryAdapter, MemoryCandidate,
+    MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest, MemoryCaptureRequest,
+    MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest, MemoryRepository,
+    MemoryStage, PageFact, PageVector, PageVectors, PlacementScope, Principal, ReceiptKey,
+    ReceiptRead, ReceiptState, RecallSnapshot, RecordFill, RetainedRecord, ReviewReceiptIr,
+    SettledRecord, SettledRevision, SnapshotFact, SpaceId, SpiError, SqliteMemoryRepository,
+    WorkflowBinding,
 };
+use serde::Serialize;
 use serde_json::{Map, Value};
 use spoke_operations::{SpokeReject, SpokeRejectCode, SpokeResult};
 use sqlx::{Sqlite, Transaction};
@@ -34,10 +39,21 @@ pub struct NexusWorkflowBinding {
     inner: Arc<BindingInner>,
 }
 
+/// One staged journal intent the caller publishes and settles after committing
+/// its staging transaction.
+#[derive(Debug, Clone)]
+pub struct StagedIntent {
+    pub space_id: String,
+    pub receipt_id: String,
+    pub targets: Vec<Value>,
+}
+
 struct BindingInner {
     adapter: MemoryAdapter,
     /// The caller's transaction while one workflow call is lent; `None` outside.
     lent: Mutex<Option<Transaction<'static, Sqlite>>>,
+    /// Journal intents staged by absorb review/update on the lent transaction.
+    staged: std::sync::Mutex<Vec<StagedIntent>>,
 }
 
 impl NexusWorkflowBinding {
@@ -46,6 +62,7 @@ impl NexusWorkflowBinding {
             inner: Arc::new(BindingInner {
                 adapter: MemoryAdapter::new(true),
                 lent: Mutex::new(None),
+                staged: std::sync::Mutex::new(Vec::new()),
             }),
         }
     }
@@ -219,6 +236,569 @@ impl NexusWorkflowBinding {
         Ok(knowledge)
     }
 
+    /// Capture one absorb input on the caller's transaction and report the
+    /// candidates its receipt holds. A replay reports the recorded absorb
+    /// decision (`PendingDecision`) for the ids that run left pending.
+    ///
+    /// # Errors
+    /// Propagates the adapter's capture refusal or a malformed replay marker.
+    pub async fn capture(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        request: &MemoryCaptureRequest,
+        body: &Value,
+    ) -> Result<CaptureOutcome, SpiError> {
+        let (stage, replayed) = match self
+            .inner
+            .adapter
+            .capture_with_replay(tx, principal, body.clone())
+            .await
+        {
+            SpokeResult::Ok(pair) => pair,
+            SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+        };
+        let body = match stage {
+            MemoryStage::Ready(body) => body,
+            other => {
+                return Err(internal(format!(
+                    "memory.capture returned an unserveable stage: {other:?}"
+                )))
+            }
+        };
+        let candidate_ids = capture_candidate_ids(&body)?;
+        let receipt = capture_receipt(tx, principal, request).await?;
+        let decision = if replayed {
+            absorb_decision(
+                tx,
+                request.space_id.as_str(),
+                request.subject_id.as_str(),
+                &receipt.receipt_id,
+                principal_id(principal),
+                request.idempotency_key.as_str(),
+                &candidate_ids,
+            )
+            .await?
+        } else {
+            None
+        };
+        let mut candidates = Vec::with_capacity(candidate_ids.len());
+        for candidate_id in candidate_ids {
+            let lifecycle = if replayed {
+                if decision
+                    .as_ref()
+                    .is_some_and(|pending| pending.iter().any(|id| id == &candidate_id))
+                {
+                    CandidateLifecycle::PendingDecision
+                } else {
+                    replayed_lifecycle(tx, request.space_id.as_str(), &candidate_id).await?
+                }
+            } else {
+                CandidateLifecycle::Pending
+            };
+            candidates.push(CapturedCandidate {
+                candidate_id,
+                lifecycle,
+            });
+        }
+        Ok(CaptureOutcome {
+            candidates,
+            replayed,
+            receipt,
+        })
+    }
+
+    /// Persist the durable absorb decision marker for one capture receipt,
+    /// idempotently on the caller's transaction.
+    ///
+    /// # Errors
+    /// Propagates the capture refusal, refuses a pending set the receipt does
+    /// not hold, or reports an inconsistent existing marker as a storage error.
+    pub async fn record_absorb_pending(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        request: &MemoryCaptureRequest,
+        body: &Value,
+        pending_candidate_ids: &[&str],
+    ) -> Result<(), SpiError> {
+        if pending_candidate_ids.is_empty() {
+            return Ok(());
+        }
+        let receipt = capture_receipt(tx, principal, request).await?;
+        let digest = match spoke_operations::jcs_sha256_hex(body) {
+            SpokeResult::Ok(digest) => digest,
+            SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+        };
+        if digest != receipt.payload_digest {
+            return Err(internal(format!(
+                "capture receipt {} does not match the absorb request body",
+                receipt.receipt_id
+            )));
+        }
+        let ReceiptState::Committed { result, .. } = &receipt.state else {
+            return Err(internal(format!(
+                "capture receipt {} is not committed",
+                receipt.receipt_id
+            )));
+        };
+        let captured = result
+            .get("candidate_ids")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                internal(format!(
+                    "capture receipt {} carries no candidate_ids",
+                    receipt.receipt_id
+                ))
+            })?;
+        let mut pending = Vec::with_capacity(pending_candidate_ids.len());
+        for candidate in captured {
+            let candidate = candidate.as_str().ok_or_else(|| {
+                internal(format!(
+                    "capture receipt {} holds a non-string candidate id",
+                    receipt.receipt_id
+                ))
+            })?;
+            if pending_candidate_ids.contains(&candidate) {
+                pending.push(candidate.to_string());
+            }
+        }
+        if pending.len() != pending_candidate_ids.len() {
+            return Err(internal(format!(
+                "absorb decision names a candidate capture receipt {} does not hold",
+                receipt.receipt_id
+            )));
+        }
+        let pending_json = serde_json::to_string(&pending)
+            .map_err(|error| internal(format!("absorb decision could not be rendered: {error}")))?;
+        let space_id = request.space_id.to_string();
+        let subject_id = request.subject_id.to_string();
+        let requester = principal_id(principal).to_owned();
+        let idempotency_key = request.idempotency_key.to_string();
+        let existing: Option<(String, String, String, String, String)> = sqlx::query_as(
+            "SELECT space_id, subject_id, requester_principal_id, idempotency_key, \
+             pending_candidate_ids_json FROM memory_absorb_decisions WHERE receipt_id = ?",
+        )
+        .bind(&receipt.receipt_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "absorb decision {} could not be read: {error}",
+                receipt.receipt_id
+            ))
+        })?;
+        match existing {
+            Some((space, subject, stored_requester, key, ids)) => {
+                if space != space_id
+                    || subject != subject_id
+                    || stored_requester != requester
+                    || key != idempotency_key
+                    || ids != pending_json
+                {
+                    return Err(internal(format!(
+                        "capture receipt {} holds an inconsistent absorb decision",
+                        receipt.receipt_id
+                    )));
+                }
+                Ok(())
+            }
+            None => {
+                let now = timestamp();
+                sqlx::query(
+                    "INSERT INTO memory_absorb_decisions \
+                     (receipt_id, space_id, subject_id, requester_principal_id, \
+                      idempotency_key, pending_candidate_ids_json, created_at, updated_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&receipt.receipt_id)
+                .bind(&space_id)
+                .bind(&subject_id)
+                .bind(&requester)
+                .bind(&idempotency_key)
+                .bind(&pending_json)
+                .bind(&now)
+                .bind(&now)
+                .execute(&mut **tx)
+                .await
+                .map_err(|error| {
+                    internal(format!("absorb decision could not be written: {error}"))
+                })?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Read one candidate and a bounded authorized recall page over the same
+    /// subject and placement, on the caller's transaction. A consumed
+    /// candidate answers an empty page.
+    ///
+    /// # Errors
+    /// Propagates the adapter's candidate/recall refusals or a decode error.
+    pub async fn absorb_snapshot(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        candidate_id: &str,
+        max_items: u64,
+    ) -> Result<AbsorbSnapshot, SpiError> {
+        let body = ready(
+            self.inner
+                .adapter
+                .get_candidate(
+                    tx,
+                    principal,
+                    serde_json::json!({ "space_id": space_id, "candidate_id": candidate_id }),
+                )
+                .await,
+            "memory.candidates.get",
+        )?;
+        let candidate: MemoryCandidate = serde_json::from_value(
+            body.get("candidate").cloned().ok_or_else(|| {
+                internal("memory.candidates.get carries no candidate".to_owned())
+            })?,
+        )
+        .map_err(|error| {
+            internal(format!(
+                "memory.candidates.get candidate does not decode: {error}"
+            ))
+        })?;
+        let MemoryCandidate::PendingCandidate(pending) = &candidate else {
+            return Ok(AbsorbSnapshot {
+                candidate,
+                records: Vec::new(),
+            });
+        };
+        let mut request = serde_json::json!({
+            "space_id": space_id,
+            "subject_id": &pending.subject_id,
+            "selection": selection(&pending.capture_scope),
+            "budget": { "max_items": max_items },
+        });
+        let text = pending.proposed.content.text.trim();
+        if !text.is_empty() {
+            request["query"] = serde_json::json!(text);
+        }
+        let body = ready(
+            self.inner.adapter.recall(tx, principal, request).await,
+            "memory.recall",
+        )?;
+        let records = decode_records(body)?;
+        Ok(AbsorbSnapshot { candidate, records })
+    }
+
+    /// Revalidate `cited`, stage one review on the caller's transaction, and
+    /// expose the pending journal intent for publication and settlement.
+    ///
+    /// # Errors
+    /// Propagates the citation conflict, adapter refusal or a missing intent.
+    pub async fn review_candidate(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        request: &MemoryCandidatesReviewRequest,
+        cited: &[CitedRecord],
+    ) -> Result<Vec<SettledRevision>, SpiError> {
+        let space_id = request.space_id.to_string();
+        self.revalidate_cited(tx, principal, &space_id, cited).await?;
+        let receipt_id = journal_pending(
+            self.inner
+                .adapter
+                .review_candidate(tx, principal, render(request, "review")?)
+                .await,
+        )?;
+        let intent = staged_intent(tx, &receipt_id, &space_id).await?;
+        let settled = staged_revisions(tx, &intent).await?;
+        self.push_staged(StagedIntent {
+            space_id,
+            receipt_id,
+            targets: intent.targets,
+        });
+        Ok(settled)
+    }
+
+    /// Revalidate `cited`, stage the record update and candidate dismissal on
+    /// the caller's transaction, and expose both pending journal intents.
+    ///
+    /// # Errors
+    /// Propagates the citation conflict, adapter refusal or a missing intent.
+    pub async fn update_candidate(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        update: &MemoryRecordsUpdateRequest,
+        dismiss: &MemoryCandidatesDismissRequest,
+        cited: &[CitedRecord],
+    ) -> Result<Vec<SettledRevision>, SpiError> {
+        self.revalidate_cited(tx, principal, space_id, cited).await?;
+        let update_receipt = journal_pending(
+            self.inner
+                .adapter
+                .update_record(tx, principal, render(update, "update")?)
+                .await,
+        )?;
+        let dismiss_receipt = journal_pending(
+            self.inner
+                .adapter
+                .dismiss_candidate(tx, principal, render(dismiss, "dismiss")?)
+                .await,
+        )?;
+        let mut settled = Vec::new();
+        let mut intents = Vec::with_capacity(2);
+        for receipt_id in [update_receipt, dismiss_receipt] {
+            let intent = staged_intent(tx, &receipt_id, space_id).await?;
+            settled.extend(staged_revisions(tx, &intent).await?);
+            intents.push(StagedIntent {
+                space_id: space_id.to_owned(),
+                receipt_id,
+                targets: intent.targets,
+            });
+        }
+        self.inner
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(intents);
+        Ok(settled)
+    }
+
+    /// Resolve the update-leg receipt this caller already settled under
+    /// `idempotency_key` on the caller's transaction.
+    ///
+    /// # Errors
+    /// Propagates the receipt read refusal.
+    pub async fn recorded_update(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        idempotency_key: &str,
+    ) -> Result<Option<String>, SpiError> {
+        let key = ReceiptKey {
+            space: SpaceId::new(space_id.to_owned()),
+            requester: CallerId::new(principal_id(principal).to_owned()),
+            operation: "memory.records.update".to_owned(),
+            idempotency_key: idempotency_key.to_owned(),
+        };
+        let receipt = SqliteMemoryRepository
+            .review_receipt(tx, &key)
+            .await
+            .map_err(|error| internal(format!("update receipt could not be read: {error}")))?;
+        let Some(ReceiptRead::Retained(receipt)) = receipt else {
+            return Ok(None);
+        };
+        let ReceiptState::Committed { result, .. } = &receipt.state else {
+            return Ok(None);
+        };
+        Ok(result
+            .get("record_id")
+            .and_then(Value::as_str)
+            .map(str::to_string))
+    }
+
+    /// Read the live projection of one record on the caller's transaction.
+    ///
+    /// # Errors
+    /// Propagates the adapter's record read refusal or a decode error.
+    pub async fn settled_record(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        record_id: &str,
+    ) -> Result<Option<SettledRecord>, SpiError> {
+        let body = ready(
+            self.inner
+                .adapter
+                .get_record(
+                    tx,
+                    principal,
+                    serde_json::json!({ "space_id": space_id, "record_id": record_id }),
+                )
+                .await,
+            "memory.records.get",
+        )?;
+        Ok(match decode_record(&body)? {
+            RetainedRecord::LiveRecord(live) => Some(SettledRecord {
+                record_id: live.record_id.as_str().to_owned(),
+                revision: live.revision.get(),
+                text: live.content.text,
+            }),
+            RetainedRecord::TombstonedRecord(_) => None,
+        })
+    }
+
+    /// Drain the journal intents staged by absorb review/update calls.
+    #[must_use]
+    pub fn take_staged_intents(&self) -> Vec<StagedIntent> {
+        std::mem::take(
+            &mut *self
+                .inner
+                .staged
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// Publish one staged intent's targets through the host's existing
+    /// [`EffectPublisher`]. Call only after the staging transaction committed.
+    ///
+    /// # Errors
+    /// Reports the publisher's failure; the journal row stays pending.
+    pub async fn publish_staged(
+        &self,
+        publisher: &dyn EffectPublisher,
+        intent: &StagedIntent,
+    ) -> Result<(), SpiError> {
+        publisher
+            .publish(&intent.receipt_id, &intent.targets)
+            .await
+            .map_err(|error| internal(format!("memory file publication failed: {error}")))
+    }
+
+    /// Settle one published journal intent on the caller's settlement
+    /// transaction (tx2) through `MemoryAdapter::settle_journal`.
+    ///
+    /// # Errors
+    /// Propagates the adapter's settlement refusal.
+    pub async fn settle_staged(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        space_id: &str,
+        receipt_id: &str,
+    ) -> Result<(), SpiError> {
+        let space = SpaceId::new(space_id.to_owned());
+        match self
+            .inner
+            .adapter
+            .settle_journal(tx, &space, receipt_id)
+            .await
+        {
+            SpokeResult::Ok(_) => Ok(()),
+            SpokeResult::Reject(reject) => Err(SpiError::Settlement(reject)),
+        }
+    }
+
+    /// Recover unsettled journal intents for `space_id`: read them from
+    /// `memory_journal` on the caller's transaction (tx2), publish through the
+    /// existing publisher, and settle each with `settle_journal` in the same
+    /// caller transaction.
+    ///
+    /// # Errors
+    /// Propagates the scan, publication or settlement failure; an intent whose
+    /// publication failed stays pending.
+    pub async fn recover_journal(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        space_id: &str,
+        publisher: &dyn EffectPublisher,
+    ) -> Result<usize, SpiError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT receipt_id FROM memory_journal \
+             WHERE space_id = ? AND state NOT IN ('applied', 'quarantined') \
+             ORDER BY seq LIMIT ?",
+        )
+        .bind(space_id)
+        .bind(RECOVERY_BOUND)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| internal(format!("memory journal recovery scan failed: {error}")))?;
+        let mut recovered = 0;
+        for (receipt_id,) in rows {
+            let Some(intent) = SqliteMemoryRepository
+                .journal_by_receipt(tx, &receipt_id)
+                .await
+                .map_err(|error| {
+                    internal(format!(
+                        "memory journal intent {receipt_id} could not be read: {error}"
+                    ))
+                })?
+            else {
+                continue;
+            };
+            if intent.state != "pending" {
+                let mut row = intent.clone();
+                row.state = "pending".to_owned();
+                row.updated_at = timestamp();
+                let observed = intent.state.clone();
+                let moved = SqliteMemoryRepository
+                    .update_journal_intent(tx, &row, &observed)
+                    .await
+                    .map_err(|error| {
+                        internal(format!(
+                            "memory journal intent {receipt_id} could not be reset: {error}"
+                        ))
+                    })?;
+                if !moved {
+                    continue;
+                }
+            }
+            publisher
+                .recover(&intent.receipt_id, &intent.targets)
+                .await
+                .map_err(|error| {
+                    internal(format!(
+                        "memory journal intent {receipt_id} could not be published: {error}"
+                    ))
+                })?;
+            self.settle_staged(tx, space_id, &intent.receipt_id)
+                .await?;
+            recovered += 1;
+        }
+        Ok(recovered)
+    }
+
+    /// Revalidate every cited record on `tx`: the same live revision the
+    /// prompt page served, or a retryable `REVISION_CONFLICT`.
+    async fn revalidate_cited(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        cited: &[CitedRecord],
+    ) -> Result<(), SpiError> {
+        for record in cited {
+            let body = ready(
+                self.inner
+                    .adapter
+                    .get_record(
+                        tx,
+                        principal,
+                        serde_json::json!({
+                            "space_id": space_id,
+                            "record_id": record.record_id,
+                        }),
+                    )
+                    .await,
+                "memory.records.get",
+            )?;
+            let revision = body
+                .pointer("/record/revision")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    internal("memory.records.get carries no record revision".to_owned())
+                })?;
+            if revision != record.revision {
+                return Err(revision_conflict(&format!(
+                    "cited record {} is at revision {revision}, the decision saw {}; \
+                     retry the absorb",
+                    record.record_id, record.revision
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn push_staged(&self, intent: StagedIntent) {
+        self.inner
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(intent);
+    }
+
     /// Store every warmed vector for `space_id` under `identity` on the
     /// caller's transaction, rechecking each record's live revision.
     ///
@@ -303,69 +883,91 @@ impl WorkflowBinding for NexusWorkflowBinding {
 
     async fn capture(
         &self,
-        _principal: &Principal,
-        _request: &MemoryCaptureRequest,
-        _body: &Value,
+        principal: &Principal,
+        request: &MemoryCaptureRequest,
+        body: &Value,
     ) -> Result<CaptureOutcome, SpiError> {
-        Err(unavailable("absorb capture"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::capture(self, tx, principal, request, body).await
     }
 
     async fn record_absorb_pending(
         &self,
-        _principal: &Principal,
-        _request: &MemoryCaptureRequest,
-        _body: &Value,
-        _pending_candidate_ids: &[&str],
+        principal: &Principal,
+        request: &MemoryCaptureRequest,
+        body: &Value,
+        pending_candidate_ids: &[&str],
     ) -> Result<(), SpiError> {
-        Err(unavailable("absorb pending marker"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::record_absorb_pending(
+            self,
+            tx,
+            principal,
+            request,
+            body,
+            pending_candidate_ids,
+        )
+        .await
     }
 
     async fn absorb_snapshot(
         &self,
-        _principal: &Principal,
-        _space_id: &str,
-        _candidate_id: &str,
-        _max_items: u64,
+        principal: &Principal,
+        space_id: &str,
+        candidate_id: &str,
+        max_items: u64,
     ) -> Result<AbsorbSnapshot, SpiError> {
-        Err(unavailable("absorb snapshot"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::absorb_snapshot(self, tx, principal, space_id, candidate_id, max_items).await
     }
 
     async fn review_candidate(
         &self,
-        _principal: &Principal,
-        _request: &MemoryCandidatesReviewRequest,
-        _cited: &[CitedRecord],
+        principal: &Principal,
+        request: &MemoryCandidatesReviewRequest,
+        cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
-        Err(unavailable("absorb review"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::review_candidate(self, tx, principal, request, cited).await
     }
 
     async fn update_candidate(
         &self,
-        _principal: &Principal,
-        _space_id: &str,
-        _update: &MemoryRecordsUpdateRequest,
-        _dismiss: &MemoryCandidatesDismissRequest,
-        _cited: &[CitedRecord],
+        principal: &Principal,
+        space_id: &str,
+        update: &MemoryRecordsUpdateRequest,
+        dismiss: &MemoryCandidatesDismissRequest,
+        cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
-        Err(unavailable("absorb update"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::update_candidate(self, tx, principal, space_id, update, dismiss, cited).await
     }
 
     async fn recorded_update(
         &self,
-        _principal: &Principal,
-        _space_id: &str,
-        _idempotency_key: &str,
+        principal: &Principal,
+        space_id: &str,
+        idempotency_key: &str,
     ) -> Result<Option<String>, SpiError> {
-        Err(unavailable("absorb recorded update"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::recorded_update(self, tx, principal, space_id, idempotency_key).await
     }
 
     async fn settled_record(
         &self,
-        _principal: &Principal,
-        _space_id: &str,
-        _record_id: &str,
+        principal: &Principal,
+        space_id: &str,
+        record_id: &str,
     ) -> Result<Option<SettledRecord>, SpiError> {
-        Err(unavailable("settled record read"))
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::settled_record(self, tx, principal, space_id, record_id).await
     }
 
     async fn settle_recall(
@@ -509,14 +1111,213 @@ const fn not_authorized(message: String) -> SpiError {
     })
 }
 
-fn unavailable(leg: &str) -> SpiError {
-    SpiError::Settlement(SpokeReject {
-        code: SpokeRejectCode::CapabilityPortMissing,
-        message: format!("{leg} is not implemented on this workflow binding"),
-        details: None,
+fn no_lent_transaction() -> SpiError {
+    internal("no caller transaction is lent to this workflow binding".to_owned())
+}
+
+fn principal_id(principal: &Principal) -> &str {
+    principal.principal_id.as_str()
+}
+
+fn timestamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn render<T: Serialize>(request: &T, operation: &str) -> Result<Value, SpiError> {
+    serde_json::to_value(request)
+        .map_err(|error| internal(format!("{operation} request could not be rendered: {error}")))
+}
+
+fn capture_candidate_ids(body: &Value) -> Result<Vec<String>, SpiError> {
+    let ids = body
+        .pointer("/result/candidate_ids")
+        .and_then(Value::as_array)
+        .ok_or_else(|| internal("memory.capture carries no candidate_ids".to_owned()))?;
+    ids.iter()
+        .map(|id| {
+            id.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| internal("a captured candidate id is not a string".to_owned()))
+        })
+        .collect()
+}
+
+async fn capture_receipt(
+    tx: &mut Transaction<'_, Sqlite>,
+    principal: &Principal,
+    request: &MemoryCaptureRequest,
+) -> Result<ReviewReceiptIr, SpiError> {
+    let key = ReceiptKey {
+        space: SpaceId::new(request.space_id.to_string()),
+        requester: CallerId::new(principal_id(principal).to_owned()),
+        operation: "memory.capture".to_owned(),
+        idempotency_key: request.idempotency_key.to_string(),
+    };
+    match SqliteMemoryRepository.review_receipt(tx, &key).await {
+        Ok(Some(ReceiptRead::Retained(receipt))) => Ok(*receipt),
+        Ok(_) => Err(internal(
+            "the capture transaction wrote no retained receipt".to_owned(),
+        )),
+        Err(error) => Err(internal(format!(
+            "capture receipt could not be read: {error}"
+        ))),
+    }
+}
+
+async fn absorb_decision(
+    tx: &mut Transaction<'_, Sqlite>,
+    space_id: &str,
+    subject_id: &str,
+    receipt_id: &str,
+    requester: &str,
+    idempotency_key: &str,
+    capture_candidates: &[String],
+) -> Result<Option<Vec<String>>, SpiError> {
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT space_id, subject_id, requester_principal_id, idempotency_key, \
+         pending_candidate_ids_json FROM memory_absorb_decisions WHERE receipt_id = ?",
+    )
+    .bind(receipt_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        internal(format!(
+            "absorb decision {receipt_id} could not be read: {error}"
+        ))
+    })?;
+    let Some((row_space, row_subject, row_requester, row_key, json)) = row else {
+        return Ok(None);
+    };
+    let pending: Vec<String> = serde_json::from_str(&json).map_err(|error| {
+        internal(format!(
+            "absorb decision {receipt_id} is malformed: {error}"
+        ))
+    })?;
+    let mut held = capture_candidates.iter();
+    if row_space != space_id
+        || row_subject != subject_id
+        || row_requester != requester
+        || row_key != idempotency_key
+        || pending.is_empty()
+        || !pending
+            .iter()
+            .all(|id| held.any(|candidate| candidate == id))
+    {
+        return Err(internal(format!(
+            "absorb decision {receipt_id} is malformed"
+        )));
+    }
+    Ok(Some(pending))
+}
+
+async fn replayed_lifecycle(
+    tx: &mut Transaction<'_, Sqlite>,
+    space_id: &str,
+    candidate_id: &str,
+) -> Result<CandidateLifecycle, SpiError> {
+    let space = SpaceId::new(space_id.to_owned());
+    let candidate = SqliteMemoryRepository
+        .candidate(tx, &space, candidate_id)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "candidate {candidate_id} could not be read: {error}"
+            ))
+        })?
+        .ok_or_else(|| {
+            internal(format!(
+                "the capture receipt names absent candidate {candidate_id}"
+            ))
+        })?;
+    Ok(match candidate.state {
+        CandidateState::Pending { .. } => CandidateLifecycle::Pending,
+        CandidateState::Consumed { .. } => CandidateLifecycle::Consumed,
     })
 }
 
-fn no_lent_transaction() -> SpiError {
-    internal("no caller transaction is lent to this workflow binding".to_owned())
+fn journal_pending(stage: SpokeResult<MemoryStage>) -> Result<String, SpiError> {
+    match stage {
+        SpokeResult::Ok(MemoryStage::JournalPending { receipt_id, .. }) => Ok(receipt_id),
+        SpokeResult::Ok(other) => Err(internal(format!(
+            "expected a journaled stage, got {other:?}"
+        ))),
+        SpokeResult::Reject(reject) => Err(SpiError::Settlement(reject)),
+    }
+}
+
+async fn staged_intent(
+    tx: &mut Transaction<'_, Sqlite>,
+    receipt_id: &str,
+    space_id: &str,
+) -> Result<MemoryJournalRow, SpiError> {
+    let intent = SqliteMemoryRepository
+        .journal_by_receipt(tx, receipt_id)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "journal intent {receipt_id} could not be read: {error}"
+            ))
+        })?
+        .ok_or_else(|| internal(format!("receipt {receipt_id} has no journaled intent")))?;
+    if intent.space_id.as_str() != space_id {
+        return Err(internal(format!(
+            "journal intent {receipt_id} belongs to another space"
+        )));
+    }
+    Ok(intent)
+}
+
+fn result_record_ids(result: Option<&Value>) -> Vec<&str> {
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    match result.get("record_ids").and_then(Value::as_array) {
+        Some(ids) => ids.iter().filter_map(Value::as_str).collect(),
+        None => result
+            .get("record_id")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect(),
+    }
+}
+
+async fn staged_revisions(
+    tx: &mut Transaction<'_, Sqlite>,
+    intent: &MemoryJournalRow,
+) -> Result<Vec<SettledRevision>, SpiError> {
+    let mut settled = Vec::new();
+    for record_id in result_record_ids(intent.result.as_ref()) {
+        let Some(record) = SqliteMemoryRepository
+            .record(tx, &intent.space_id, record_id)
+            .await
+            .map_err(|error| {
+                internal(format!(
+                    "staged record {record_id} could not be read: {error}"
+                ))
+            })?
+        else {
+            continue;
+        };
+        let Some(revision) = record.revision.as_u64() else {
+            return Err(internal(format!(
+                "staged record {record_id} carries no integer revision"
+            )));
+        };
+        settled.push(SettledRevision {
+            record_id: record_id.to_owned(),
+            revision,
+        });
+    }
+    Ok(settled)
+}
+
+fn selection(scope: &PlacementScope) -> Value {
+    match scope {
+        PlacementScope::Shared => serde_json::json!({ "mode": "shared_only" }),
+        PlacementScope::Context(context_id) => serde_json::json!({
+            "mode": "selected_contexts",
+            "context_ids": [context_id],
+            "include_shared": true,
+        }),
+    }
 }
