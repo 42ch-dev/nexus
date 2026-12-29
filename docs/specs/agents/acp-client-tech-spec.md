@@ -6,7 +6,7 @@ The shipped Rust ACP client adapter: the `agent-client-protocol` pin, the Nexus-
 
 ## Current state
 
-**Status:** Shipped. ACP transport and owned-process lifecycle are owned by `agents-hub 0.5.4` (resolving `agent-client-protocol 5.10.0` with `default-features = false`; stable-v1 API; no unstable v2 features, no `agent-client-protocol-rmcp`), reached through the `nexus-core` Host runtime wiring in `crates/nexus-core/src/host/`. `apps/nexus-service` also composes `packages/nexus-provider-acp` callbacks for the JS provider lane; no route-facing daemon manager or per-creator `acp-worker` children exist.
+**Status:** Shipped. ACP transport and owned-process lifecycle are owned by `agents-hub 0.5.5` (resolving `agent-client-protocol 5.10.0` with `default-features = false`; stable-v1 API; no unstable v2 features, no `agent-client-protocol-rmcp`), reached through the `nexus-core` Host runtime wiring in `crates/nexus-core/src/host/`. `apps/nexus-service` also composes `packages/nexus-provider-acp` callbacks for the JS provider lane; no route-facing daemon manager or per-creator `acp-worker` children exist.
 **Document class**: Master  
 
 **Source Plan**: `2025-04-05-acp-client`
@@ -15,12 +15,12 @@ The shipped Rust ACP client adapter: the `agent-client-protocol` pin, the Nexus-
 
 The shipped boundary is:
 
-- `agents-hub 0.5.4` owns the ACP driver and its `agent-client-protocol 5.10.0`
+- `agents-hub 0.5.5` owns the ACP driver and its `agent-client-protocol 5.10.0`
   dependency (stable-v1 messages from `agent_client_protocol::v1::schema`,
   `ProtocolVersion::V1` pinned explicitly, `default-features = false`); Nexus
   has no direct manifest edge. The resolved feature set is empty (`feats=[]`).
 - Official SDK types are confined to `agents-hub`'s ACP driver
-  (`src/acp/shared/mod.rs` in `agents-hub 0.5.4`); Nexus consumes only the
+  (`src/acp/shared/mod.rs` in `agents-hub 0.5.5`); Nexus consumes only the
   normalized turn surface and retained wire DTOs (`ProviderHostEvent`,
   `ProviderCall`, `ProviderReply`, `ProviderEventBatch`).
 - [`crates/nexus-core/src/host/agents_hub.rs`](../../../crates/nexus-core/src/host/agents_hub.rs) (`HubRuntime`) opens agents-hub sessions, runs turns and maps frames/outcomes to retained wire events through [`wire.rs`](../../../crates/nexus-core/src/host/wire.rs). [`discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) builds the admitted provider catalog from configured providers, PATH scan and ACP Registry metadata through agents-hub discovery and bounded probes.
@@ -41,7 +41,7 @@ The shipped boundary is:
 #### 1.1 Current dependency and boundary
 
 The shipped ACP SDK is **`agent-client-protocol` 5.10.0**, resolved
-transitively through `agents-hub 0.5.4` (which depends on it with
+transitively through `agents-hub 0.5.5` (which depends on it with
 `default-features = false`); Nexus has no direct manifest edge. ACP crate
 major 5 does not put the wire on protocol v2 — the driver stays on stable v1
 and does not pull `rmcp` (the ordinary-CLI ACP graph is rmcp-free; see
@@ -54,7 +54,7 @@ whose resolved feature set is empty (`feats=[]`), with `rmcp`,
 `assert_exactly_one nexus42 "" agent-client-protocol`,
 `assert_features nexus42 "" agent-client-protocol ""`,
 `assert_empty nexus42 "" async-process` and `assert_empty nexus42 "" blocking`
-in `tooling/check-graph-pins.sh`. `agents-hub 0.5.4` confines
+in `tooling/check-graph-pins.sh`. `agents-hub 0.5.5` confines
 `agent_client_protocol::v1::schema` types to its ACP driver
 (`src/acp/shared/mod.rs`); Nexus consumes the normalized turn surface through
 [`wire.rs`](../../../crates/nexus-core/src/host/wire.rs) and its retained
@@ -74,7 +74,7 @@ the connection (upstream #474), and Nexus maps `Err` onto its existing
 `Failed` / error path — never silently. The `anyhow` dependency added by the
 crate is the only new lock package.
 
-`agents-hub 0.5.4`'s ACP driver adapts that client boundary to the normalized
+`agents-hub 0.5.5`'s ACP driver adapts that client boundary to the normalized
 session/turn lifecycle (initialize, session creation, prompt/stream, cancel,
 shutdown). [`HubRuntime`](../../../crates/nexus-core/src/host/agents_hub.rs)
 consumes that surface and maps it to the retained Nexus wire events; the
@@ -104,19 +104,19 @@ softened.
 
 | Capability | Why | Verified against |
 |---|---|---|
-| Graceful drain / connection lifetimes (#385); protocol-neutral raw JSON-RPC error preservation (#384) | Both are breaking SDK-internal changes that pass underneath Nexus: the repo holds no raw JSON-RPC relay and no `ConnectTo::into_channel_and_future` callsite (grep of `crates/` + `apps/`: 0 hits), and its error path stays typed | `agent-client-protocol-5.3.0/CHANGELOG.md:156-157`; typed error conversion in `agents-hub 0.5.4` `src/acp/shared/mod.rs` |
-| Ordered prompt publication (`send_ordered_request_to` + `on_receiving_result`); the 3.1.0 `prepare_request` ordering API leaves eager sends unchanged | Already consumed, no change: `ActiveSession::send_prompt` published ordered in 2.2.0 and still does in 5.3.0, and Nexus sends prompts only through it | `agent-client-protocol-5.3.0/src/session.rs:1152-1178` (`send_prompt` → `send_ordered_request_to` + `on_receiving_result`); same shape in `agent-client-protocol-2.2.0/src/session.rs:1035-1050`; `agents-hub 0.5.4` ACP prompt path `src/acp/shared/mod.rs`; `agent-client-protocol-5.3.0/CHANGELOG.md:132` (3.1.0 #407) |
+| Graceful drain / connection lifetimes (#385); protocol-neutral raw JSON-RPC error preservation (#384) | Both are breaking SDK-internal changes that pass underneath Nexus: the repo holds no raw JSON-RPC relay and no `ConnectTo::into_channel_and_future` callsite (grep of `crates/` + `apps/`: 0 hits), and its error path stays typed | `agent-client-protocol-5.3.0/CHANGELOG.md:156-157`; typed error conversion in `agents-hub 0.5.5` `src/acp/shared/mod.rs` |
+| Ordered prompt publication (`send_ordered_request_to` + `on_receiving_result`); the 3.1.0 `prepare_request` ordering API leaves eager sends unchanged | Already consumed, no change: `ActiveSession::send_prompt` published ordered in 2.2.0 and still does in 5.3.0, and Nexus sends prompts only through it | `agent-client-protocol-5.3.0/src/session.rs:1152-1178` (`send_prompt` → `send_ordered_request_to` + `on_receiving_result`); same shape in `agent-client-protocol-2.2.0/src/session.rs:1035-1050`; `agents-hub 0.5.5` ACP prompt path `src/acp/shared/mod.rs`; `agent-client-protocol-5.3.0/CHANGELOG.md:132` (3.1.0 #407) |
 | Sensitive-log + URL-credential redaction (#401) — **rewritten on failed verification**: not inherited, because it is outside the consumed crate | The URL-credential fix landed in `agent-client-protocol-http` and `agent-client-protocol-conductor`, neither of which is in Nexus's dependency graph; the consumed core redacts error text to its numeric code, a different protection from transport URL-credential redaction, so there is nothing to adopt or regression-test here | The consumed 5.3.0 core logs errors through `crate::util::redacted_error` (`src/util.rs:16-26`; used at `src/jsonrpc.rs:2793`), which reduces an error to its numeric code; URL-credential transport redaction (#401) still lives in `agent-client-protocol-http` / `agent-client-protocol-conductor`, outside Nexus's graph, so there is nothing to adopt or regression-test here |
 
 ##### Declined
 
 | Capability | Why | Verified against |
 |---|---|---|
-| Retained `RequestCancellationHandle` (`cancellation_handle()`, #409) | Unreachable without rewriting the session layer: `ActiveSession::send_prompt` returns `Result<(), Error>` and exposes no request handle. Automatic drop-cancel already existed in 2.2.0 and remains in 5.3.0, so Nexus's `tokio::select!` + drop pattern already issues `$/cancel_request`; ACP `session/cancel` stays the user-facing cancel | `agent-client-protocol-5.3.0/src/session.rs:1152`; `RequestCancellationHandle` at `agent-client-protocol-5.3.0/src/jsonrpc.rs:6249`, `cancellation_handle()` at `:5992`, drop-cancel at `:6331`; 2.2.0 baseline `agent-client-protocol-2.2.0/src/jsonrpc.rs:5535` (`impl Drop for SentRequestCancellation`); `$/cancel_request` wire name `agent-client-protocol-schema-1.18.0/src/v1/protocol_level.rs:73`; `agents-hub 0.5.4` ACP driver `src/acp/shared/mod.rs` sends `session/cancel` and drops the SDK prompt future |
-| `AcpAgent` / `AcpAgentConfig` (`process` feature), native `Stdio` (`stdio` feature) | Nexus spawns and reaps its own children with `tokio::process` and owns termination semantics; adopting either adds a second lifecycle owner | Feature-gated exports: `agent-client-protocol-5.3.0/src/lib.rs:262` (`AcpAgent`, `AcpAgentConfig`), `:279` (`Stdio`); `agents-hub 0.5.4` owns process lifecycle in `src/supervise/` |
+| Retained `RequestCancellationHandle` (`cancellation_handle()`, #409) | Unreachable without rewriting the session layer: `ActiveSession::send_prompt` returns `Result<(), Error>` and exposes no request handle. Automatic drop-cancel already existed in 2.2.0 and remains in 5.3.0, so Nexus's `tokio::select!` + drop pattern already issues `$/cancel_request`; ACP `session/cancel` stays the user-facing cancel | `agent-client-protocol-5.3.0/src/session.rs:1152`; `RequestCancellationHandle` at `agent-client-protocol-5.3.0/src/jsonrpc.rs:6249`, `cancellation_handle()` at `:5992`, drop-cancel at `:6331`; 2.2.0 baseline `agent-client-protocol-2.2.0/src/jsonrpc.rs:5535` (`impl Drop for SentRequestCancellation`); `$/cancel_request` wire name `agent-client-protocol-schema-1.18.0/src/v1/protocol_level.rs:73`; `agents-hub 0.5.5` ACP driver `src/acp/shared/mod.rs` sends `session/cancel` and drops the SDK prompt future |
+| `AcpAgent` / `AcpAgentConfig` (`process` feature), native `Stdio` (`stdio` feature) | Nexus spawns and reaps its own children with `tokio::process` and owns termination semantics; adopting either adds a second lifecycle owner | Feature-gated exports: `agent-client-protocol-5.3.0/src/lib.rs:262` (`AcpAgent`, `AcpAgentConfig`), `:279` (`Stdio`); `agents-hub 0.5.5` owns process lifecycle in `src/supervise/` |
 | `schemars` JSON-Schema generation, typed MCP tool builders | Nexus owns its wire contracts as JSON Schema in `schemas/` (generated into TS + Rust); SDK schema generation would be a second, unowned truth source | Opt-in since v3: `agent-client-protocol-5.3.0/Cargo.toml.orig:44,97` (unconditional in the 2.2.0 baseline at `:65`); `agent-client-protocol-5.3.0/CHANGELOG.md:150` (3.0.0 #373); repo `schemas/` |
-| Native MCP services, request-scoped MCP binding, `unstable_mcp_over_acp` | Nexus is an ACP **client** that forwards generic `newSession.mcp_servers` descriptors; native MCP services belong to agents, and `rmcp` stays out of the shipped graph | `agent-client-protocol-5.3.0/Cargo.toml.orig:72`; `agent-client-protocol-5.3.0/CHANGELOG.md:149` (3.0.0 #388 request-scoped binding, native MCP services); descriptor forwarding in `agents-hub 0.5.4` `src/acp/shared/mod.rs`; `rmcp` absence enforced by `tooling/check-graph-pins.sh:807` `assert_empty nexus42 "" rmcp` |
-| `unstable_protocol_v2`, `unstable_subagents`, `unstable_session_archive` / `unstable_session_fork`, `unstable_llm_providers`, `unstable_end_turn_token_usage`, `unstable_agent_skills`, `unstable_prompt_suggestions`, `unstable_speed_config_category` | The adapter pins `ProtocolVersion::V1` and enables no unstable feature, so the schema 1.16–1.18 additions (agent skills, prompt suggestions, speed category) are not compiled in; the v5.0.0 `v1`/`v2` module split still leaves `v2` behind `unstable_protocol_v2` | Pin: `agents-hub 0.5.4` ACP driver `src/acp/shared/mod.rs` uses stable v1; its manifest `agents-hub-0.5.4/Cargo.toml` enables no `unstable_*` feature. Unstable feature list and entries: `agent-client-protocol-5.3.0/Cargo.toml.orig:53-82`; historical module split `agent-client-protocol-5.0.0/src/lib.rs:205-211` |
+| Native MCP services, request-scoped MCP binding, `unstable_mcp_over_acp` | Nexus is an ACP **client** that forwards generic `newSession.mcp_servers` descriptors; native MCP services belong to agents, and `rmcp` stays out of the shipped graph | `agent-client-protocol-5.3.0/Cargo.toml.orig:72`; `agent-client-protocol-5.3.0/CHANGELOG.md:149` (3.0.0 #388 request-scoped binding, native MCP services); descriptor forwarding in `agents-hub 0.5.5` `src/acp/shared/mod.rs`; `rmcp` absence enforced by `tooling/check-graph-pins.sh:807` `assert_empty nexus42 "" rmcp` |
+| `unstable_protocol_v2`, `unstable_subagents`, `unstable_session_archive` / `unstable_session_fork`, `unstable_llm_providers`, `unstable_end_turn_token_usage`, `unstable_agent_skills`, `unstable_prompt_suggestions`, `unstable_speed_config_category` | The adapter pins `ProtocolVersion::V1` and enables no unstable feature, so the schema 1.16–1.18 additions (agent skills, prompt suggestions, speed category) are not compiled in; the v5.0.0 `v1`/`v2` module split still leaves `v2` behind `unstable_protocol_v2` | Pin: `agents-hub 0.5.5` ACP driver `src/acp/shared/mod.rs` uses stable v1; its manifest `agents-hub-0.5.5/Cargo.toml` enables no `unstable_*` feature. Unstable feature list and entries: `agent-client-protocol-5.3.0/Cargo.toml.orig:53-82`; historical module split `agent-client-protocol-5.0.0/src/lib.rs:205-211` |
 
 ---
 
