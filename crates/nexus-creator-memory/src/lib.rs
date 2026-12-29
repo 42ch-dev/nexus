@@ -20,6 +20,7 @@ pub mod review_quality;
 pub mod soul;
 pub mod soul_io;
 pub mod soul_narrative;
+pub mod workflows;
 
 pub use bearer::{BearerIdentity, MemoryBearerRef};
 pub use errors::MemoryError;

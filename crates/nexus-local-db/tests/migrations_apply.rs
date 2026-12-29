@@ -30,6 +30,20 @@ async fn all_migrations_apply_to_fresh_db() {
             .await
             .unwrap();
     assert_eq!(v.0, "4");
+
+    // ADR 2026-11-21 criterion 6: the final migrated database has no second
+    // knowledge authority beside `kb_key_blocks`.
+    // SAFETY: test-only — sqlite_master existence check for a retired table.
+    let knowledge_entries: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='knowledge_entries'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        knowledge_entries.0, 0,
+        "the final migrated database must not contain knowledge_entries"
+    );
 }
 
 #[tokio::test]
