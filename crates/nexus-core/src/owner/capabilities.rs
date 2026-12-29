@@ -4737,6 +4737,8 @@ mod tests {
             .exists());
     }
 
+    // Unix-only: std::os::unix::fs::symlink has no Windows equivalent here.
+    #[cfg(unix)]
     #[tokio::test]
     async fn fs_case_variant_spelling_refusal_outranks_a_symlinked_target() {
         let fixture = fixture(true).await;
