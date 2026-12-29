@@ -1,3 +1,5 @@
+mod helpers;
+
 use sqlx::SqlitePool;
 
 #[tokio::test]

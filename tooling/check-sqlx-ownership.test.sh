@@ -76,6 +76,10 @@ expect cfg_test_semicolon_item 0 "SQL ownership guard OK"
 expect cfg_test_submodule_file 0 "SQL ownership guard OK"
 expect cfg_test_submodule_sibling_scanned 1 "FAILED: unmatched SQL site: crates/nexus-core/src/tests.rs"
 expect cfg_test_submodule_sibling_scanned 1 "1 unmatched SQL site(s)"
+expect cfg_test_mod_helpers 0 "SQL ownership guard OK"
+expect cfg_test_mod_helpers_sibling_scanned 1 "FAILED: unmatched SQL site: crates/nexus-core/src/helpers.rs"
+expect cfg_test_mod_helpers_sibling_scanned 1 "FAILED: unmatched SQL site: crates/nexus-core/src/tests/gated.rs"
+expect cfg_test_mod_helpers_sibling_scanned 1 "2 unmatched SQL site(s)"
 
 # 5. Allowlist semantics via a temp allowlist copy.
 expect allowlist_ok 0 "SQL ownership guard OK" "$ALLOWLISTS/matching.tsv"

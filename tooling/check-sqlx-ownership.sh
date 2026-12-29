@@ -17,7 +17,8 @@
 # bodies (`mod … { }`, macro bodies, `fn`/`impl`/`const`/`static`/`struct`/
 # `enum`/… blocks, statement-level `{ … }` under `#[cfg(test)]`,
 # `#[cfg(all(…, test))]`) and files declared by out-of-line
-# `#[cfg(test)] mod <name>;` are excluded, and an unclassifiable test-gated
+# `#[cfg(test)] mod <name>;` (plus plain `mod y;` children reached from them
+# recursively) are excluded, and an unclassifiable test-gated
 # opaque body (e.g. `include!(…)`) fails closed. `#[cfg(any(test, …))]`,
 # `#[cfg(not(test))]` and field annotations stay scanned.
 #
@@ -532,6 +533,76 @@ def test_module_spans(rel, masked):
     return skip, test_mods
 
 
+def module_file_candidates(declarer_path, name):
+    """`(file, mod.rs)` candidates for `mod <name>;` declared in `declarer_path`."""
+    directory = os.path.dirname(declarer_path)
+    stem = os.path.splitext(os.path.basename(declarer_path))[0]
+    if stem not in ("lib", "main", "mod"):
+        directory = os.path.join(directory, stem)
+    return (
+        os.path.join(directory, name + ".rs"),
+        os.path.join(directory, name, "mod.rs"),
+    )
+
+
+def cfg_state_under_test(expr):
+    """True/False/None for whether `expr` holds under cfg(test), when knowable."""
+    parts = split_top_level(expr)
+    if len(parts) != 1:
+        return None
+    m = re.match(r"\s*([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*(=.*)?$", parts[0])
+    if not m:
+        return None
+    name, inner, is_key = m.group(1), m.group(2), m.group(3)
+    if is_key is not None:
+        return None
+    if inner is None:
+        return True if name == "test" else None
+    if name == "not":
+        state = cfg_state_under_test(inner)
+        return None if state is None else not state
+    if name == "all":
+        states = [cfg_state_under_test(item) for item in split_top_level(inner)]
+        if any(state is False for state in states):
+            return False
+        return True if states and all(state is True for state in states) else None
+    if name == "any":
+        states = [cfg_state_under_test(item) for item in split_top_level(inner)]
+        if any(state is True for state in states):
+            return True
+        return False if states and all(state is False for state in states) else None
+    return None
+
+
+def plain_mod_decls(masked):
+    """Names from plain out-of-line `mod y;` declarations active under test."""
+    names = []
+    cfgs = []
+    for line in masked:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#["):
+            m = CFG_ATTR_RE.match(line)
+            if m:
+                cfgs.append(m.group(1))
+                rest = line[m.end():]
+                if not rest.strip():
+                    continue
+                line = rest
+            else:
+                cfgs.append(None)
+                continue
+        m = MOD_DECL_RE.match(line)
+        if m:
+            if all(c is None or cfg_state_under_test(c) is not False for c in cfgs):
+                names.append(m.group(1))
+            cfgs = []
+            continue
+        cfgs = []
+    return names
+
+
 def read_masked(path, base):
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().splitlines()
@@ -622,21 +693,26 @@ def main(argv):
     # module file from the production scan: `<dir>/<name>.rs` or
     # `<dir>/<name>/mod.rs` for root/`mod.rs` declarers, and
     # `<dir>/<stem>/<name>.rs` or `<dir>/<stem>/<name>/mod.rs` otherwise.
+    # Plain `mod y;` children of an excluded test module are test-only too, so
+    # follow them recursively (cycle-safe via `excluded`).
     scanned = []
     excluded = set()
+    pending = []
     for path, base in targets:
         lines, masked, rel, skip, test_mods = read_masked(path, base)
         scanned.append((path, lines, masked, rel, skip))
-        directory = os.path.dirname(path)
-        stem = os.path.splitext(os.path.basename(path))[0]
-        if stem not in ("lib", "main", "mod"):
-            directory = os.path.join(directory, stem)
         for name in test_mods:
-            for cand in (
-                os.path.join(directory, name + ".rs"),
-                os.path.join(directory, name, "mod.rs"),
-            ):
-                excluded.add(os.path.realpath(cand))
+            pending.extend(module_file_candidates(path, name))
+    while pending:
+        cand = pending.pop()
+        real = os.path.realpath(cand)
+        if real in excluded or not os.path.isfile(cand):
+            continue
+        excluded.add(real)
+        with open(cand, encoding="utf-8") as fh:
+            child_masked = code_mask(fh.read().splitlines())
+        for name in plain_mod_decls(child_masked):
+            pending.extend(module_file_candidates(cand, name))
 
     for path, lines, masked, rel, skip in scanned:
         if os.path.realpath(path) in excluded:
