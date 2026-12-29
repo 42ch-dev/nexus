@@ -294,6 +294,44 @@ async fn elect_runtime_lock(
     Ok(result.rows_affected() == 1)
 }
 
+/// Atomically verify that `holder` still owns the runtime lock and refresh its
+/// acquisition timestamp.
+///
+/// The check and refresh are one conditional `UPDATE`, so a concurrent release
+/// or stale takeover either happened before it (holder differs, zero rows) or
+/// observes the refreshed timestamp and loses its own compare-and-swap. Returns
+/// `Ok(true)` only when the recorded holder matched `holder` at the instant of
+/// the update; `Ok(false)` when the lock is unheld or held by another holder.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn fence_runtime_lock(
+    pool: &SqlitePool,
+    creator_id: &str,
+    work_id: &str,
+    holder: &str,
+) -> Result<bool, LocalDbError> {
+    let now = chrono::Utc::now().to_rfc3339();
+    // SAFETY: Dynamic SQL required for conditional lock fence.
+    // All values are bound parameters. Refreshing `acquired_at` in the same
+    // statement invalidates a stale takeover that observed the older value,
+    // because its election predicate includes `runtime_lock_acquired_at`.
+    let sql = "UPDATE works SET runtime_lock_acquired_at = ?, updated_at = ? \
+               WHERE work_id = ? AND creator_id = ? AND runtime_lock_holder = ? \
+                 AND runtime_lock_acquired_at IS NOT NULL";
+    let result = sqlx::query(sql)
+        .bind(&now)
+        .bind(&now)
+        .bind(work_id)
+        .bind(creator_id)
+        .bind(holder)
+        .execute(pool)
+        .await
+        .map_err(LocalDbError::from)?;
+    Ok(result.rows_affected() == 1)
+}
+
 /// Release the runtime lock for a Work.
 ///
 /// Only releases if the current holder matches `expected_holder`.
@@ -547,6 +585,191 @@ mod tests {
             work.runtime_lock_holder.as_deref(),
             Some(new_holder.as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn fence_runtime_lock_validates_and_refreshes_the_recorded_holder() {
+        let (_dir, pool) = fresh_pool().await;
+        works::create_work(&pool, &sample_work("wrk_fence_01"))
+            .await
+            .unwrap();
+        let holder = cli_holder("fence_owner");
+        acquire_runtime_lock(&pool, "ctr_test", "wrk_fence_01", &holder, 7200, false)
+            .await
+            .unwrap();
+
+        let three_hours_ago = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let patch = works::WorkPatch {
+            runtime_lock_acquired_at: Some(Some(three_hours_ago)),
+            ..Default::default()
+        };
+        works::patch_work(
+            &pool,
+            "ctr_test",
+            "wrk_fence_01",
+            &patch,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            fence_runtime_lock(&pool, "ctr_test", "wrk_fence_01", &holder)
+                .await
+                .unwrap(),
+            "the recorded holder fences and refreshes its stale timestamp"
+        );
+        let work = works::get_work(&pool, "ctr_test", "wrk_fence_01")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(work.runtime_lock_holder.as_deref(), Some(holder.as_str()));
+        assert!(
+            !is_lock_stale(&work, 7200),
+            "the fence refreshes acquired_at"
+        );
+
+        assert!(
+            !fence_runtime_lock(&pool, "ctr_test", "wrk_fence_01", "cli:other:0")
+                .await
+                .unwrap(),
+            "a foreign holder is refused"
+        );
+
+        assert!(
+            release_runtime_lock(&pool, "ctr_test", "wrk_fence_01", &holder)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !fence_runtime_lock(&pool, "ctr_test", "wrk_fence_01", &holder)
+                .await
+                .unwrap(),
+            "a released holder no longer fences"
+        );
+    }
+
+    #[tokio::test]
+    async fn fence_runtime_lock_refuses_after_a_stale_takeover() {
+        let (_dir, pool) = fresh_pool().await;
+        works::create_work(&pool, &sample_work("wrk_fence_02"))
+            .await
+            .unwrap();
+        let incumbent = cli_holder("incumbent");
+        acquire_runtime_lock(&pool, "ctr_test", "wrk_fence_02", &incumbent, 7200, false)
+            .await
+            .unwrap();
+
+        let three_hours_ago = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let patch = works::WorkPatch {
+            runtime_lock_acquired_at: Some(Some(three_hours_ago)),
+            ..Default::default()
+        };
+        works::patch_work(
+            &pool,
+            "ctr_test",
+            "wrk_fence_02",
+            &patch,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .await
+        .unwrap();
+
+        let contender = cli_holder("contender");
+        let acquired =
+            acquire_runtime_lock(&pool, "ctr_test", "wrk_fence_02", &contender, 7200, true)
+                .await
+                .unwrap();
+        assert!(matches!(acquired, AcquireResult::Acquired { .. }));
+
+        assert!(
+            !fence_runtime_lock(&pool, "ctr_test", "wrk_fence_02", &incumbent)
+                .await
+                .unwrap(),
+            "the displaced holder cannot fence after the takeover"
+        );
+        assert!(
+            fence_runtime_lock(&pool, "ctr_test", "wrk_fence_02", &contender)
+                .await
+                .unwrap(),
+            "the new holder fences"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_fence_and_stale_takeover_are_serialized() {
+        let (_dir, pool) = fresh_pool().await;
+        for i in 0..25 {
+            let work_id = format!("wrk_fence_race_{i:02}");
+            works::create_work(&pool, &sample_work(&work_id))
+                .await
+                .unwrap();
+            let incumbent = cli_holder("incumbent");
+            acquire_runtime_lock(&pool, "ctr_test", &work_id, &incumbent, 7200, false)
+                .await
+                .unwrap();
+
+            let three_hours_ago = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+            let patch = works::WorkPatch {
+                runtime_lock_acquired_at: Some(Some(three_hours_ago)),
+                ..Default::default()
+            };
+            works::patch_work(
+                &pool,
+                "ctr_test",
+                &work_id,
+                &patch,
+                &chrono::Utc::now().to_rfc3339(),
+            )
+            .await
+            .unwrap();
+
+            let contender = cli_holder("contender");
+            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+            let pool_fence = pool.clone();
+            let work_fence = work_id.clone();
+            let incumbent_fence = incumbent.clone();
+            let barrier_fence = barrier.clone();
+            let fence = tokio::spawn(async move {
+                barrier_fence.wait().await;
+                fence_runtime_lock(&pool_fence, "ctr_test", &work_fence, &incumbent_fence)
+                    .await
+                    .unwrap()
+            });
+            let pool_takeover = pool.clone();
+            let work_takeover = work_id.clone();
+            let contender_takeover = contender.clone();
+            let takeover = tokio::spawn(async move {
+                barrier.wait().await;
+                acquire_runtime_lock(
+                    &pool_takeover,
+                    "ctr_test",
+                    &work_takeover,
+                    &contender_takeover,
+                    7200,
+                    true,
+                )
+                .await
+                .unwrap()
+            });
+
+            let fence_won = fence.await.unwrap();
+            let takeover_result = takeover.await.unwrap();
+            let holder_now = current_holder(&pool, "ctr_test", &work_id).await.unwrap();
+            if fence_won {
+                assert!(
+                    matches!(takeover_result, AcquireResult::Locked { .. }),
+                    "iteration {i}: a successful fence blocks the stale takeover"
+                );
+                assert_eq!(holder_now.as_deref(), Some(incumbent.as_str()));
+            } else {
+                assert!(
+                    matches!(takeover_result, AcquireResult::Acquired { .. }),
+                    "iteration {i}: a lost fence means the takeover won"
+                );
+                assert_eq!(holder_now.as_deref(), Some(contender.as_str()));
+            }
+        }
     }
 
     #[tokio::test]

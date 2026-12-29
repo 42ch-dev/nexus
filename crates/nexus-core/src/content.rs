@@ -15,7 +15,7 @@ use nexus_contracts::{
 };
 use nexus_local_db::work_chapters::{self, PatchChapterParams, WorkChapterRecord};
 
-use crate::works::release_runtime_lock_logged;
+use crate::works::{release_runtime_lock_logged, spawn_release_runtime_lock};
 use crate::{CoreError, CoreResult, CoreService, Principal};
 
 /// Core-owned chapter content query (path arguments stay explicit method
@@ -872,6 +872,7 @@ pub struct WorkLock {
     creator_id: String,
     work_id: String,
     holder: String,
+    released: bool,
 }
 
 impl WorkLock {
@@ -900,6 +901,7 @@ impl WorkLock {
                 creator_id: creator_id.into(),
                 work_id: work_id.into(),
                 holder,
+                released: false,
             }),
             nexus_local_db::AcquireResult::Locked {
                 holder: existing, ..
@@ -912,9 +914,27 @@ impl WorkLock {
         }
     }
 
-    pub(crate) async fn release(self) {
+    /// Release the lock and mark the guard released so `Drop` does not release
+    /// it a second time. A future cancelled mid-release still drops the guard
+    /// unreleased, and `Drop` retries the idempotent release.
+    pub(crate) async fn release(mut self) {
         release_runtime_lock_logged(&self.pool, &self.creator_id, &self.work_id, &self.holder)
             .await;
+        self.released = true;
+    }
+}
+
+impl Drop for WorkLock {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        spawn_release_runtime_lock(
+            self.pool.clone(),
+            std::mem::take(&mut self.creator_id),
+            std::mem::take(&mut self.work_id),
+            std::mem::take(&mut self.holder),
+        );
     }
 }
 
@@ -2195,6 +2215,110 @@ mod tests {
             }
             other => panic!("expected InvalidInput, got {other:?}"),
         }
+    }
+
+    const LOCK_TEST_WORK: &str = "wrk_lock_abort";
+
+    async fn lock_fixture() -> (tempfile::TempDir, sqlx::SqlitePool) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pool = nexus_local_db::init_engine_pool(&dir.path().join("state.db"))
+            .await
+            .expect("engine pool")
+            .clone_pool();
+        nexus_local_db::works::create_work(
+            &pool,
+            &crate::owner::fixtures::work_record(
+                LOCK_TEST_WORK,
+                "ctr_test",
+                "demo",
+                "My Novel",
+                "Write a great novel",
+                "A sci-fi thriller",
+            ),
+        )
+        .await
+        .expect("work row");
+        (dir, pool)
+    }
+
+    async fn lock_holder(pool: &sqlx::SqlitePool) -> Option<String> {
+        nexus_local_db::runtime_lock::current_holder(pool, "ctr_test", LOCK_TEST_WORK)
+            .await
+            .expect("holder read")
+    }
+
+    async fn wait_until_unlocked(pool: &sqlx::SqlitePool) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while lock_holder(pool).await.is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the lock releases before TTL");
+    }
+
+    #[tokio::test]
+    async fn cancelled_write_future_releases_the_work_lock_before_ttl() {
+        let (_dir, pool) = lock_fixture().await;
+        let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
+        let pool_for_task = pool.clone();
+        let handle = tokio::spawn(async move {
+            let _lock = WorkLock::acquire(&pool_for_task, "ctr_test", LOCK_TEST_WORK, "http")
+                .await
+                .expect("acquire");
+            let _ = acquired_tx.send(());
+            std::future::pending::<()>().await;
+        });
+
+        acquired_rx
+            .await
+            .expect("the write future acquired its lock");
+        assert!(
+            lock_holder(&pool).await.is_some(),
+            "the holder is recorded while the write future is pending"
+        );
+
+        handle.abort();
+        assert!(handle
+            .await
+            .expect_err("aborting cancels the task")
+            .is_cancelled());
+        wait_until_unlocked(&pool).await;
+    }
+
+    #[tokio::test]
+    async fn normal_work_lock_release_releases_once_and_drop_does_not_release_again() {
+        let (_dir, pool) = lock_fixture().await;
+        for sql in [
+            "CREATE TABLE lock_writes (seq INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT)",
+            "CREATE TRIGGER count_lock_writes AFTER UPDATE OF runtime_lock_holder ON works \
+             BEGIN INSERT INTO lock_writes (work_id) VALUES (NEW.work_id); END",
+        ] {
+            sqlx::query(sql)
+                .execute(&pool)
+                .await
+                .expect("lock write recorder");
+        }
+
+        let lock = WorkLock::acquire(&pool, "ctr_test", LOCK_TEST_WORK, "http")
+            .await
+            .expect("acquire");
+        assert!(lock_holder(&pool).await.is_some());
+        lock.release().await;
+        assert!(
+            lock_holder(&pool).await.is_none(),
+            "explicit release clears the holder"
+        );
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let writes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM lock_writes")
+            .fetch_one(&pool)
+            .await
+            .expect("count lock writes");
+        assert_eq!(
+            writes, 2,
+            "one acquire update and one release update; Drop must not release again"
+        );
     }
 
     #[test]

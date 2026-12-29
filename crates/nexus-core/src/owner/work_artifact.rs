@@ -286,11 +286,11 @@ pub(crate) trait WorkArtifactPort {
     /// Commit one artifact write under the per-Work runtime lock.
     ///
     /// The port reuses a recorded runtime-lock holder only when the caller's
-    /// trusted holder ([`WorkArtifactWrite::trusted_holder`]) equals it, in
-    /// which case the calling critical section already holds the lock and no
-    /// acquire or release happens. Otherwise the port acquires its own
-    /// `WorkLock`; any foreign recorded holder — including a schedule holder —
-    /// refuses `work_locked` and is left untouched.
+    /// trusted holder ([`WorkArtifactWrite::trusted_holder`]) still owns it at
+    /// an atomic store fence, in which case the calling critical section already
+    /// holds the lock and no acquire or release happens. Otherwise the port
+    /// acquires its own `WorkLock`; any foreign recorded holder — including a
+    /// schedule holder — refuses `work_locked` and is left untouched.
     ///
     /// # Errors
     ///
@@ -318,10 +318,10 @@ pub(crate) trait WorkArtifactPort {
     ///
     /// The batch names its root and Work once, so it cannot mix targets. Every
     /// child is shape-validated before any lock or byte, and an empty batch
-    /// acquires no lock. When `trusted_holder` is `Some(h)` and the recorded
-    /// runtime-lock holder equals `h`, the calling critical section already
-    /// holds the lock and the batch writes under it without acquiring or
-    /// releasing; otherwise the port acquires its own `WorkLock`, and any
+    /// acquires no lock. When `trusted_holder` is `Some(h)` and the atomic
+    /// store fence still finds `h` recorded, the calling critical section
+    /// already holds the lock and the batch writes under it without acquiring
+    /// or releasing; otherwise the port acquires its own `WorkLock`, and any
     /// foreign recorded holder (including a different schedule holder) refuses
     /// `work_locked` and is left untouched.
     ///
@@ -857,17 +857,19 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .await
             .map_err(WriteRefusal::before_write)?;
         if let Some(trusted) = write.trusted_holder {
-            let current =
-                nexus_local_db::runtime_lock::current_holder(&self.pool, &creator_id, &work_id)
-                    .await
-                    .map_err(|e| {
-                        WriteRefusal::before_write(NexusApiError::Internal {
-                            category: format!(
-                                "DATABASE_ERROR: runtime_lock holder read failed: {e}"
-                            ),
-                        })
-                    })?;
-            if current.as_deref() == Some(trusted) {
+            let fenced = nexus_local_db::runtime_lock::fence_runtime_lock(
+                &self.pool,
+                &creator_id,
+                &work_id,
+                trusted,
+            )
+            .await
+            .map_err(|e| {
+                WriteRefusal::before_write(NexusApiError::Internal {
+                    category: format!("DATABASE_ERROR: runtime_lock fence failed: {e}"),
+                })
+            })?;
+            if fenced {
                 return self
                     .write_locked(write, OverwritePolicy::Replace, None)
                     .await;
@@ -905,18 +907,20 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .await
             .map_err(|error| BatchCommitError { landed: 0, error })?;
         if let Some(trusted) = trusted_holder {
-            let current =
-                nexus_local_db::runtime_lock::current_holder(&self.pool, &creator_id, &work_id)
-                    .await
-                    .map_err(|e| BatchCommitError {
-                        landed: 0,
-                        error: NexusApiError::Internal {
-                            category: format!(
-                                "DATABASE_ERROR: runtime_lock holder read failed: {e}"
-                            ),
-                        },
-                    })?;
-            if current.as_deref() == Some(trusted) {
+            let fenced = nexus_local_db::runtime_lock::fence_runtime_lock(
+                &self.pool,
+                &creator_id,
+                &work_id,
+                trusted,
+            )
+            .await
+            .map_err(|e| BatchCommitError {
+                landed: 0,
+                error: NexusApiError::Internal {
+                    category: format!("DATABASE_ERROR: runtime_lock fence failed: {e}"),
+                },
+            })?;
+            if fenced {
                 return self
                     .write_all_locked(workspace_root, work_ref, artifacts, progress)
                     .await;
@@ -1663,6 +1667,298 @@ mod tests {
             Some(recorded.as_str()),
             "the recorded holder is untouched"
         );
+    }
+
+    /// Move the recorded lock timestamp past the default TTL so a
+    /// `force_stale` acquisition can take it over.
+    async fn age_lock(pool: &SqlitePool) {
+        let past = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let patch = works::WorkPatch {
+            runtime_lock_acquired_at: Some(Some(past)),
+            ..Default::default()
+        };
+        works::patch_work(
+            pool,
+            CREATOR,
+            WORK_ID,
+            &patch,
+            &chrono::Utc::now().to_rfc3339(),
+        )
+        .await
+        .expect("age runtime lock");
+    }
+
+    #[tokio::test]
+    async fn commit_with_trusted_holder_refuses_after_a_stale_takeover() {
+        let fixture = fixture(true).await;
+        let displaced = nexus_local_db::runtime_lock::schedule_holder("SCH_A");
+        let takeover = nexus_local_db::runtime_lock::schedule_holder("SCH_B");
+        nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &displaced,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+        age_lock(&fixture.pool).await;
+        let acquired = nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &takeover,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("stale takeover");
+        assert!(matches!(
+            acquired,
+            nexus_local_db::AcquireResult::Acquired { .. }
+        ));
+
+        let mut write = write(&fixture, Path::new("Stories/ch1.md"), "body");
+        write.trusted_holder = Some(displaced.as_str());
+        let error = fixture
+            .port
+            .commit(write)
+            .await
+            .expect_err("a displaced holder's fence fails");
+
+        match error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&takeover), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "no byte lands under a lost holder"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(takeover.as_str()),
+            "the takeover holder is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_batch_with_trusted_holder_refuses_after_a_stale_takeover() {
+        let fixture = fixture(true).await;
+        let displaced = nexus_local_db::runtime_lock::schedule_holder("SCH_A");
+        let takeover = nexus_local_db::runtime_lock::schedule_holder("SCH_B");
+        nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &displaced,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+        age_lock(&fixture.pool).await;
+        let acquired = nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &takeover,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("stale takeover");
+        assert!(matches!(
+            acquired,
+            nexus_local_db::AcquireResult::Acquired { .. }
+        ));
+
+        let artifacts = vec![(
+            PathBuf::from("Stories/ch1.md"),
+            "body".to_string(),
+            OverwritePolicy::Replace,
+        )];
+        let error = fixture
+            .port
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                artifacts,
+                &WorkArtifactBatchProgress::new(),
+                Some(displaced.as_str()),
+            )
+            .await
+            .expect_err("a displaced holder's batch fence fails");
+
+        assert_eq!(error.landed, 0, "no artifact lands under a lost holder");
+        match error.error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&takeover), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "the batch writes no byte under a lost holder"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(takeover.as_str()),
+            "the takeover holder is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_with_trusted_holder_refreshes_an_aged_holder_without_takeover() {
+        let fixture = fixture(true).await;
+        let schedule_holder = nexus_local_db::runtime_lock::schedule_holder("SCH_A");
+        nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &schedule_holder,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+        age_lock(&fixture.pool).await;
+
+        let mut write = write(&fixture, Path::new("Stories/ch1.md"), "# Chapter 1\n");
+        write.trusted_holder = Some(schedule_holder.as_str());
+        fixture
+            .port
+            .commit(write)
+            .await
+            .expect("the recorded holder fences and writes");
+
+        assert_eq!(
+            std::fs::read_to_string(fixture.workspace.path().join("Works/demo/Stories/ch1.md"))
+                .expect("read"),
+            "# Chapter 1\n"
+        );
+        let work = works::get_work(&fixture.pool, CREATOR, WORK_ID)
+            .await
+            .expect("read work")
+            .expect("work row");
+        assert_eq!(
+            work.runtime_lock_holder.as_deref(),
+            Some(schedule_holder.as_str())
+        );
+        assert!(
+            !nexus_local_db::is_lock_stale(&work, nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS),
+            "the fence refreshed the held timestamp"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commit_with_trusted_holder_races_a_stale_takeover_without_writing_under_the_loser() {
+        let fixture = fixture(true).await;
+        for i in 0..10 {
+            let incumbent = nexus_local_db::runtime_lock::schedule_holder(&format!("SCH_I{i}"));
+            let contender = nexus_local_db::runtime_lock::schedule_holder(&format!("SCH_C{i}"));
+            nexus_local_db::acquire_runtime_lock(
+                &fixture.pool,
+                CREATOR,
+                WORK_ID,
+                &incumbent,
+                nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+                true,
+            )
+            .await
+            .expect("incumbent lock");
+            age_lock(&fixture.pool).await;
+
+            let rel_child = PathBuf::from(format!("Stories/race-{i}.md"));
+            let target = fixture.workspace.path().join("Works/demo").join(&rel_child);
+            let barrier = tokio::sync::Barrier::new(2);
+            let commit = async {
+                barrier.wait().await;
+                fixture
+                    .port
+                    .commit_reported(WorkArtifactWrite {
+                        workspace_root: fixture.workspace.path(),
+                        work_ref: WORK_REF,
+                        rel_child: &rel_child,
+                        content: format!("body {i}"),
+                        trusted_holder: Some(incumbent.as_str()),
+                    })
+                    .await
+            };
+            let takeover = async {
+                barrier.wait().await;
+                nexus_local_db::acquire_runtime_lock(
+                    &fixture.pool,
+                    CREATOR,
+                    WORK_ID,
+                    &contender,
+                    nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+                    true,
+                )
+                .await
+                .expect("takeover attempt")
+            };
+            let (commit_result, takeover_result) = tokio::join!(commit, takeover);
+            let recorded = holder(&fixture.pool).await;
+
+            match commit_result {
+                Ok(()) => {
+                    assert!(
+                        matches!(
+                            takeover_result,
+                            nexus_local_db::AcquireResult::Locked { .. }
+                        ),
+                        "iteration {i}: the fence refresh blocks the stale takeover"
+                    );
+                    assert_eq!(
+                        recorded.as_deref(),
+                        Some(incumbent.as_str()),
+                        "iteration {i}: the fenced holder still owns the lock"
+                    );
+                    assert!(target.exists(), "iteration {i}: the fenced write landed");
+                }
+                Err(refusal) => {
+                    assert!(!refusal.landed, "iteration {i}: a refusal lands nothing");
+                    match refusal.error {
+                        NexusApiError::Forbidden { resource } => {
+                            assert!(resource.contains("work_locked"), "{resource}");
+                            assert!(resource.contains(&contender), "{resource}");
+                        }
+                        other => panic!("expected Forbidden, got {other:?}"),
+                    }
+                    assert!(
+                        matches!(
+                            takeover_result,
+                            nexus_local_db::AcquireResult::Acquired { .. }
+                        ),
+                        "iteration {i}: a lost fence means the takeover won"
+                    );
+                    assert_eq!(
+                        recorded.as_deref(),
+                        Some(contender.as_str()),
+                        "iteration {i}: the takeover holder owns the lock"
+                    );
+                    assert!(!target.exists(), "iteration {i}: no write under the loser");
+                }
+            }
+
+            let recorded = recorded.expect("a holder remains after the race");
+            nexus_local_db::release_runtime_lock(&fixture.pool, CREATOR, WORK_ID, &recorded)
+                .await
+                .expect("release race holder");
+        }
     }
 
     #[tokio::test]

@@ -2325,6 +2325,7 @@ pub(crate) struct RuntimeLockGuard {
     creator_id: String,
     work_id: String,
     holder: String,
+    released: bool,
 }
 impl RuntimeLockGuard {
     /// `holder_kind` labels the minted `cli:<kind>:<uuid>` holder; the daemon
@@ -2347,14 +2348,58 @@ impl RuntimeLockGuard {
         .await
         .map_err(crate::error::local_db_err)?;
         match acquired {
-            nexus_local_db::AcquireResult::Acquired { .. } => Ok(Self { pool: pool.clone(), creator_id: creator_id.into(), work_id: work_id.into(), holder }),
+            nexus_local_db::AcquireResult::Acquired { .. } => Ok(Self { pool: pool.clone(), creator_id: creator_id.into(), work_id: work_id.into(), holder, released: false }),
             nexus_local_db::AcquireResult::Locked { holder, .. } => Err(WorkFault::Locked { resource: "work".into(), reason: format!("work {work_id} is locked by '{holder}'; wait for release or check 'creator works status'") }),
         }
     }
-    pub(crate) async fn release(self) {
+    /// Release the lock and mark the guard released so `Drop` does not release
+    /// it a second time. A future cancelled mid-release still drops the guard
+    /// unreleased, and `Drop` retries the idempotent release.
+    pub(crate) async fn release(mut self) {
         release_runtime_lock_logged(&self.pool, &self.creator_id, &self.work_id, &self.holder)
             .await;
+        self.released = true;
     }
+}
+
+impl Drop for RuntimeLockGuard {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        spawn_release_runtime_lock(
+            self.pool.clone(),
+            std::mem::take(&mut self.creator_id),
+            std::mem::take(&mut self.work_id),
+            std::mem::take(&mut self.holder),
+        );
+    }
+}
+
+/// Best-effort release for a guard dropped without awaiting `release` (early
+/// return or cancelled future): spawns the release on the current Tokio
+/// runtime so the holder is cleared before TTL. Without a runtime the holder
+/// is left to TTL stale recovery.
+// `pub(crate)` is required: the sibling `content` module drops its own guard
+// through this helper.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn spawn_release_runtime_lock(
+    pool: sqlx::SqlitePool,
+    creator_id: String,
+    work_id: String,
+    holder: String,
+) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!(
+            work_id = %work_id,
+            %holder,
+            "runtime lock dropped without a Tokio runtime; leaving release to TTL"
+        );
+        return;
+    };
+    handle.spawn(async move {
+        release_runtime_lock_logged(&pool, &creator_id, &work_id, &holder).await;
+    });
 }
 
 /// Release the workspace runtime lock a guard holds; a failed release is
@@ -2416,4 +2461,66 @@ fn parse_sort_terms(
         terms.push((key.to_owned(), ascending));
     }
     Ok(terms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOCK_TEST_WORK: &str = "wrk_works_lock_abort";
+
+    async fn lock_fixture() -> (tempfile::TempDir, sqlx::SqlitePool) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let pool = nexus_local_db::init_engine_pool(&dir.path().join("state.db"))
+            .await
+            .expect("engine pool")
+            .clone_pool();
+        nexus_local_db::works::create_work(
+            &pool,
+            &crate::owner::fixtures::work_record(
+                LOCK_TEST_WORK,
+                "ctr_test",
+                "demo",
+                "My Novel",
+                "Write a great novel",
+                "A sci-fi thriller",
+            ),
+        )
+        .await
+        .expect("work row");
+        (dir, pool)
+    }
+
+    #[tokio::test]
+    async fn dropped_runtime_lock_guard_releases_before_ttl() {
+        let (_dir, pool) = lock_fixture().await;
+        let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
+        let pool_for_task = pool.clone();
+        let handle = tokio::spawn(async move {
+            let _guard =
+                RuntimeLockGuard::acquire(&pool_for_task, "ctr_test", LOCK_TEST_WORK, "http")
+                    .await
+                    .expect("acquire");
+            let _ = acquired_tx.send(());
+            std::future::pending::<()>().await;
+        });
+
+        acquired_rx.await.expect("the guard acquired its lock");
+        handle.abort();
+        assert!(handle
+            .await
+            .expect_err("aborting cancels the task")
+            .is_cancelled());
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while nexus_local_db::runtime_lock::current_holder(&pool, "ctr_test", LOCK_TEST_WORK)
+                .await
+                .expect("holder read")
+                .is_some()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the dropped guard releases before TTL");
+    }
 }
