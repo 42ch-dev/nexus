@@ -10,7 +10,7 @@
 --
 -- Restore-verified state.db backup taken before this migration:
 -- .mstar/sdd/memory-mindcore-0.4/backup/state.db.pre-s5b-20261229.bak
--- (sha256 290452b73d05f98a4a3e095630e393ba2669cad5b8e6c507ecd672c2d20e8bbf).
+-- (sha256 89b4bb75e80b87f3947f0fc3089d6164118421ebb29f861117f518e77b0ca3a7).
 --
 -- Guarded so a host restored from an older backup replays idempotently.
 

@@ -242,6 +242,8 @@ Both gates are repo-only scans: their `git grep` reaches `crates/` and `apps/` i
 
 No table was dropped before S5b. The eight Creator and Character tables lost their writers in S4 (the port) and their last runtime references in S5a. Six of them were read by the provider's legacy bridge — `memory_fragments`, `character_memory_fragments`, `memory_soul_narratives`, `character_soul_narratives`, `memory_pending_review`, `character_memory_pending_review`. S5a removed those last references: `pending_review_refusal` now answers `NotFound` only, and the Character narrative cache lives in the bearer's `soul_narrative` profile document through the port, so promotion updates that profile instead of deleting legacy rows. The two binding-metadata tables followed the same gate and dropped with the eight in S5b; the ten MindCore shared tables stay.
 
+The pre-S5b backup recorded in the ADR (sha256 `89b4bb75e80b87f3947f0fc3089d6164118421ebb29f861117f518e77b0ca3a7`) is a schema-40 store (103 migrations applied, `db_schema_version` 40) carrying one row in each of the ten shared memory tables, copied with `sqlite3 .backup` and restore-verified (`PRAGMA integrity_check` = `ok`, per-table row counts equal across 72 tables). Applying the drop migration to a restored copy preserves every shared-table row and removes the ten retired tables and their triggers (schema 41).
+
 ### 5. UI routes
 
 ```bash
