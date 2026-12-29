@@ -963,20 +963,28 @@ impl ActorSessionRegistry {
     /// `test-hooks`-gated seam on [`crate::HostHandle`].
     ///
     /// The owner-authorized accepted cancel is this writer's in-crate
-    /// consumer: the provider accepted the cancellation, so the §5 cancelled
-    /// row IS the operation's truth even if no drain ever settles (a lost or
-    /// silent stream). A drain that settled first stays authoritative.
-    ///
-    /// The FIRST terminal/fault settlement wins: a later settlement of the same
-    /// operation (a duplicate terminal, a trailing producer fault, or a cancel
-    /// that lost the phase race) leaves the recorded truth untouched and never
-    /// re-enters the retention FIFO.
+    /// consumer: the provisional latch already proved the operation was
+    /// nonterminal when cancel was requested, so the provider-accepted cancel
+    /// IS the §5 truth even if the drain settled the provider's terminal while
+    /// the cancel call was in flight. That overwrite never re-enters the
+    /// retention FIFO; every other later settlement (a duplicate terminal or a
+    /// trailing producer fault) leaves the recorded truth untouched.
     pub(crate) fn commit_operation_terminal(
         &self,
         operation_id: &HostOperationId,
         outcome: CharacterOperationResult,
     ) {
         let mut maps = self.maps();
+        let already_terminal = maps
+            .character_operations
+            .get(operation_id)
+            .is_some_and(|record| matches!(record.phase, OperationPhase::Terminal));
+        if already_terminal {
+            if let Some(record) = maps.character_operations.get_mut(operation_id) {
+                record.outcome = outcome;
+            }
+            return;
+        }
         settle_terminal_locked(&mut maps, operation_id, |record| {
             record.outcome = outcome;
         });
@@ -992,7 +1000,7 @@ impl ActorSessionRegistry {
     /// only production writer, so a caller outside this crate cannot record
     /// terminal status/reason through the public registry accessor.
     ///
-    /// Settles once, like [`Self::commit_operation_terminal`].
+    /// Settles once: a drain never rewrites an already-recorded terminal.
     pub(crate) fn settle_operation_terminal(
         &self,
         operation_id: &HostOperationId,

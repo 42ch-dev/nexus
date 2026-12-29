@@ -851,11 +851,16 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
       body: actorBody({ provider_id: LATE_PROVIDER }),
     });
     assert.equal(session.status, 200, session.text);
+    const peerLogBeforePrompt = readLog(peerLog).length;
     const prompt = await jsonFetch(`/v1/daemon/agent-host/sessions/${session.payload.session_id}/operations`, {
       method: 'POST',
       body: { kind: 'prompt', content: 'cancel-me' },
     });
     assert.equal(prompt.status, 200, prompt.text);
+    await until(
+      () => readLog(peerLog).slice(peerLogBeforePrompt).some((line) => line.event === 'prompt_blocked'),
+      'the late peer to hold the prompt',
+    );
 
     const launchesBeforeBusy = launchPids(acpLog, peerLog);
     assert.ok(
@@ -895,6 +900,7 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
       }
     })();
     assert.equal(late.event, 'late_end_turn');
+    await waitForIdleSession(session.payload.session_id);
     const afterLate = await jsonFetch(`/v1/daemon/agent-host/operations/${prompt.payload.operation_id}`);
     assert.equal(afterLate.payload.run_status, 'cancelled', 'a late terminal must not rewrite an accepted cancel');
 
@@ -1036,11 +1042,16 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     });
     assert.equal(session.status, 200, session.text);
     const sessionId = session.payload.session_id;
+    const acpLogBeforePrompt = readLog(acpLog).length;
     const prompt = await jsonFetch(`/v1/daemon/agent-host/sessions/${sessionId}/operations`, {
       method: 'POST',
       body: { kind: 'prompt', content: 'shut me down' },
     });
     assert.equal(prompt.status, 200, prompt.text);
+    await until(
+      () => readLog(acpLog).slice(acpLogBeforePrompt).some((line) => line.event === 'prompt_blocked'),
+      'the blocking peer to hold the prompt',
+    );
     const shutdown = await jsonFetch(`/v1/daemon/agent-host/sessions/${sessionId}`, { method: 'DELETE' });
     assert.equal(shutdown.status, 200, shutdown.text);
     assert.deepEqual(shutdown.payload, { session_id: sessionId, status: 'shutdown' });

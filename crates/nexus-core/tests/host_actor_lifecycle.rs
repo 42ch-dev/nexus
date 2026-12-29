@@ -2235,8 +2235,7 @@ struct ControlProvider {
     /// an execution that reaches the provider and registers no drain at all.
     exec_fails: Arc<AtomicBool>,
     /// Publish the operation's own clean terminal while a `cancel` call is in
-    /// flight, then refuse the cancel: the drain-settles-midflight race a
-    /// refused cancel must survive (PR #335 Greptile P1).
+    /// flight: the drain-settles-midflight race (PR #335 Greptile P1).
     cancel_publishes_terminal: Arc<AtomicBool>,
     /// The release signal for a parked execution.
     exec_gate: Arc<tokio::sync::Notify>,
@@ -2417,8 +2416,8 @@ impl ControlProvider {
     }
 
     /// Publish the operation's own clean terminal while the `cancel` call is
-    /// in flight, then refuse the cancel: the drain-settles-midflight race.
-    fn publish_terminal_before_refusing_cancel(&self) {
+    /// in flight: the drain-settles-midflight race.
+    fn publish_terminal_during_cancel(&self) {
         self.cancel_publishes_terminal.store(true, Ordering::SeqCst);
     }
 
@@ -2434,6 +2433,15 @@ impl ControlProvider {
     /// Host events the provider actually produced (polled off its stream).
     fn polled(&self) -> usize {
         self.polled.load(Ordering::SeqCst)
+    }
+
+    /// Whether the operation's drain has ended and dropped its stream receiver.
+    fn outbox_closed(&self, op_id: &HostOperationId) -> bool {
+        self.outboxes
+            .lock()
+            .iter()
+            .find(|(id, _)| id == op_id)
+            .is_some_and(|(_, sender)| sender.is_closed())
     }
 
     /// The `cwd` every launch received, in call order.
@@ -2531,7 +2539,11 @@ impl HostRuntime for ControlProvider {
             let session_id = self.op_sessions.lock().get(&op_id).cloned();
             if let Some(session_id) = session_id {
                 self.push(finished(&session_id, &op_id, FinishReason::EndTurn));
-                wait_until(|| self.polled() >= 1, "the drain to settle the terminal").await;
+                wait_until(
+                    || self.outbox_closed(&op_id),
+                    "the drain to settle the terminal",
+                )
+                .await;
             }
         }
         if self.cancel_fails {
@@ -2925,7 +2937,7 @@ async fn actor_control_provider_refusal_is_never_recorded_as_cancelled() {
 async fn actor_control_refused_cancel_survives_the_drain_settling_midflight() {
     let env = seed_env().await;
     let provider = control_provider(true, 0, true);
-    provider.publish_terminal_before_refusing_cancel();
+    provider.publish_terminal_during_cancel();
     let (_core, principal, _manager, handle, session_id) =
         control_fixture(&env, Arc::clone(&provider)).await;
     let operation_id = control_prompt(&handle, &principal, &session_id).await;
@@ -2949,6 +2961,42 @@ async fn actor_control_refused_cancel_survives_the_drain_settling_midflight() {
     assert_eq!(
         outcome.finish_reason,
         Some(CharacterOperationResultFinishReason::EndTurn)
+    );
+}
+
+/// The provider accepts the cancel, but the drain already settled the
+/// provider's clean terminal while the cancel call was in flight: the accepted
+/// cancel is still the operation's truth, and it settles the record once.
+#[tokio::test]
+async fn actor_control_accepted_cancel_survives_the_drain_settling_midflight() {
+    let env = seed_env().await;
+    let provider = control_provider(true, 0, false);
+    provider.publish_terminal_during_cancel();
+    let (_core, principal, _manager, handle, session_id) =
+        control_fixture(&env, Arc::clone(&provider)).await;
+    let operation_id = control_prompt(&handle, &principal, &session_id).await;
+
+    let cancel = handle
+        .cancel_operation(&principal, operation_id.to_string())
+        .await
+        .expect("an accepted cancel is reported even when the drain settled mid-flight");
+    assert_eq!(cancel.status, "cancelled");
+    assert_eq!(provider.cancels(), 1, "the provider was asked exactly once");
+
+    let outcome = control_status(&handle, &principal, &operation_id).await;
+    assert_eq!(
+        outcome.run_status,
+        CharacterOperationResultRunStatus::Cancelled,
+        "an accepted cancel is the truth over the mid-flight provider terminal"
+    );
+    assert_eq!(
+        outcome.finish_reason,
+        Some(CharacterOperationResultFinishReason::Cancelled)
+    );
+    assert_eq!(
+        handle.actor_sessions().character_operation_count(),
+        1,
+        "the accepted cancel and the drain settled the operation exactly once"
     );
 }
 
