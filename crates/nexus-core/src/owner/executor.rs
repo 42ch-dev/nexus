@@ -452,6 +452,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             work_ref: &input.work_ref,
             rel_child,
             content: input.content,
+            trusted_holder: None,
         })
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
@@ -483,6 +484,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             work_ref: &input.work_ref,
             rel_child,
             content: input.content,
+            trusted_holder: None,
         })
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })

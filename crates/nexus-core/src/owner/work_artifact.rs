@@ -125,6 +125,11 @@ pub(crate) struct WorkArtifactWrite<'a> {
     /// The bytes to commit. Owned so the durable write task takes the
     /// caller's buffer without a copy at the port boundary.
     pub(crate) content: String,
+    /// The calling critical section's own runtime-lock holder, supplied only
+    /// from a verified schedule-run tool dispatch; `None` for every other
+    /// caller. The port reuses the recorded holder only when it equals this
+    /// trusted value, and otherwise treats any recorded holder as foreign.
+    pub(crate) trusted_holder: Option<&'a str>,
 }
 
 /// One reconcile admission handed to a [`WorkArtifactPort`].
@@ -272,8 +277,12 @@ fn no_replace_link_refusal(target: &Path, failure: &AtomicWriteFailure) -> Optio
 pub(crate) trait WorkArtifactPort {
     /// Commit one artifact write under the per-Work runtime lock.
     ///
-    /// An existing `daemon:schedule:<id>` holder (a schedule-driven run owns
-    /// the Work from enqueue to terminal) is written under, not re-acquired.
+    /// The port reuses a recorded runtime-lock holder only when the caller's
+    /// trusted holder ([`WorkArtifactWrite::trusted_holder`]) equals it, in
+    /// which case the calling critical section already holds the lock and no
+    /// acquire or release happens. Otherwise the port acquires its own
+    /// `WorkLock`; any foreign recorded holder — including a schedule holder —
+    /// refuses `work_locked` and is left untouched.
     ///
     /// # Errors
     ///
@@ -301,8 +310,9 @@ pub(crate) trait WorkArtifactPort {
     ///
     /// The batch names its root and Work once, so it cannot mix targets. Every
     /// child is shape-validated before any lock or byte, and an empty batch
-    /// acquires no lock. A schedule-driven holder is written under, never
-    /// re-acquired or released.
+    /// acquires no lock. A batch carries no trusted identity, so it always
+    /// acquires its own `WorkLock`; a recorded schedule holder is foreign and
+    /// blocks with `work_locked`.
     ///
     /// Returns how many artifacts landed; a refusal carries the prefix already
     /// written before it, so a caller can undo exactly that much.
@@ -479,24 +489,6 @@ impl FsWorkArtifactPort {
         Ok((creator_id, work_id))
     }
 
-    /// Whether an existing `daemon:schedule:<id>` holder owns the Work: such a
-    /// run writes under it instead of acquiring.
-    async fn schedule_holder_owns(
-        &self,
-        creator_id: &str,
-        work_id: &str,
-    ) -> Result<bool, NexusApiError> {
-        let current_holder =
-            nexus_local_db::runtime_lock::current_holder(&self.pool, creator_id, work_id)
-                .await
-                .map_err(|e| NexusApiError::Internal {
-                    category: format!("DATABASE_ERROR: runtime_lock holder read failed: {e}"),
-                })?;
-        Ok(current_holder.as_deref().is_some_and(|holder| {
-            holder.starts_with(nexus_local_db::runtime_lock::SCHEDULE_HOLDER_PREFIX)
-        }))
-    }
-
     /// Acquire the per-Work runtime lock for one write cycle.
     async fn acquire_write_lock(
         &self,
@@ -524,6 +516,7 @@ impl FsWorkArtifactPort {
                         work_ref,
                         rel_child: &rel_child,
                         content,
+                        trusted_holder: None,
                     },
                     policy,
                     Some(progress),
@@ -609,6 +602,7 @@ impl FsWorkArtifactPort {
                     work_ref: request.work_ref,
                     rel_child,
                     content: rendered,
+                    trusted_holder: None,
                 },
                 OverwritePolicy::Replace,
                 None,
@@ -850,14 +844,22 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .resolve_work(write.work_ref)
             .await
             .map_err(WriteRefusal::before_write)?;
-        if self
-            .schedule_holder_owns(&creator_id, &work_id)
-            .await
-            .map_err(WriteRefusal::before_write)?
-        {
-            return self
-                .write_locked(write, OverwritePolicy::Replace, None)
-                .await;
+        if let Some(trusted) = write.trusted_holder {
+            let current =
+                nexus_local_db::runtime_lock::current_holder(&self.pool, &creator_id, &work_id)
+                    .await
+                    .map_err(|e| {
+                        WriteRefusal::before_write(NexusApiError::Internal {
+                            category: format!(
+                                "DATABASE_ERROR: runtime_lock holder read failed: {e}"
+                            ),
+                        })
+                    })?;
+            if current.as_deref() == Some(trusted) {
+                return self
+                    .write_locked(write, OverwritePolicy::Replace, None)
+                    .await;
+            }
         }
 
         let lock = self
@@ -889,16 +891,6 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .resolve_work(work_ref)
             .await
             .map_err(|error| BatchCommitError { landed: 0, error })?;
-        if self
-            .schedule_holder_owns(&creator_id, &work_id)
-            .await
-            .map_err(|error| BatchCommitError { landed: 0, error })?
-        {
-            return self
-                .write_all_locked(workspace_root, work_ref, artifacts, progress)
-                .await;
-        }
-
         let lock = self
             .acquire_write_lock(&creator_id, &work_id)
             .await
@@ -1149,6 +1141,7 @@ mod tests {
             work_ref: WORK_REF,
             rel_child,
             content: content.to_string(),
+            trusted_holder: None,
         }
     }
 
@@ -1525,16 +1518,15 @@ mod tests {
         )
         .await
         .expect("schedule lock");
+        record_lock_transitions(&fixture.pool).await;
 
+        let mut write = write(&fixture, Path::new("Stories/ch1.md"), "# Chapter 1\n");
+        write.trusted_holder = Some(schedule_holder.as_str());
         fixture
             .port
-            .commit(write(
-                &fixture,
-                Path::new("Stories/ch1.md"),
-                "# Chapter 1\n",
-            ))
+            .commit(write)
             .await
-            .expect("a schedule-driven run writes under its own holder");
+            .expect("the owning schedule run writes under its own holder");
 
         assert_eq!(
             std::fs::read_to_string(fixture.workspace.path().join("Works/demo/Stories/ch1.md"))
@@ -1545,6 +1537,99 @@ mod tests {
             holder(&fixture.pool).await.as_deref(),
             Some(schedule_holder.as_str()),
             "the schedule holder is neither re-acquired nor released"
+        );
+        assert!(
+            lock_transitions(&fixture.pool).await.is_empty(),
+            "the owning run writes under the recorded holder without a transition"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_refuses_a_recorded_schedule_holder_for_an_untrusted_caller() {
+        let fixture = fixture(true).await;
+        let schedule_holder = nexus_local_db::runtime_lock::schedule_holder("SCH20260611120000");
+        nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &schedule_holder,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+
+        let error = fixture
+            .port
+            .commit(write(&fixture, Path::new("Stories/ch1.md"), "body"))
+            .await
+            .expect_err("a recorded schedule holder is foreign to an untrusted caller");
+
+        match error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&schedule_holder), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "the refused write lands no file"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(schedule_holder.as_str()),
+            "the recorded holder is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_refuses_a_foreign_schedule_holder() {
+        let fixture = fixture(true).await;
+        let recorded = nexus_local_db::runtime_lock::schedule_holder("SCH_A");
+        let trusted = nexus_local_db::runtime_lock::schedule_holder("SCH_B");
+        nexus_local_db::acquire_runtime_lock(
+            &fixture.pool,
+            CREATOR,
+            WORK_ID,
+            &recorded,
+            nexus_local_db::DEFAULT_RUNTIME_LOCK_TTL_SECS,
+            true,
+        )
+        .await
+        .expect("schedule lock");
+
+        let mut write = write(&fixture, Path::new("Stories/ch1.md"), "body");
+        write.trusted_holder = Some(trusted.as_str());
+        let error = fixture
+            .port
+            .commit(write)
+            .await
+            .expect_err("another schedule holder is foreign");
+
+        match error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&recorded), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "the refused write lands no file"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(recorded.as_str()),
+            "the recorded holder is untouched"
         );
     }
 
@@ -1725,7 +1810,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_batch_writes_under_a_schedule_holder_and_preserves_it() {
+    async fn commit_batch_refuses_a_recorded_schedule_holder() {
         let fixture = fixture(true).await;
         let schedule_holder = nexus_local_db::runtime_lock::schedule_holder("SCH20260611120000");
         nexus_local_db::acquire_runtime_lock(
@@ -1738,8 +1823,6 @@ mod tests {
         )
         .await
         .expect("schedule lock");
-        // Recording starts after the schedule holder exists, so the batch's own
-        // lock activity is all this log can show.
         record_lock_transitions(&fixture.pool).await;
         let artifacts = vec![
             (
@@ -1754,7 +1837,7 @@ mod tests {
             ),
         ];
 
-        let landed = fixture
+        let error = fixture
             .port
             .commit_batch(
                 fixture.workspace.path(),
@@ -1763,22 +1846,40 @@ mod tests {
                 &WorkArtifactBatchProgress::new(),
             )
             .await
-            .expect("a schedule-driven run writes under its own holder");
-        assert_eq!(landed, 2, "both artifacts landed under the schedule holder");
+            .expect_err("a recorded schedule holder blocks a batch");
 
-        assert_eq!(
-            std::fs::read_to_string(fixture.workspace.path().join("Works/demo/Stories/ch1.md"))
-                .expect("read"),
-            "# One\n"
+        assert_eq!(error.landed, 0, "no artifact landed");
+        match error.error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&schedule_holder), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "the refused batch lands no file"
+        );
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/README.md")
+                .exists(),
+            "the refused batch lands no file"
         );
         assert_eq!(
             holder(&fixture.pool).await.as_deref(),
             Some(schedule_holder.as_str()),
-            "the schedule holder is neither re-acquired nor released"
+            "the recorded holder is untouched"
         );
         assert!(
             lock_transitions(&fixture.pool).await.is_empty(),
-            "the schedule holder is written under, never acquired"
+            "the refusal never changed the holder"
         );
     }
 
@@ -2432,6 +2533,7 @@ mod tests {
             work_ref: work_path.0,
             rel_child: work_path.1,
             content: content.to_string(),
+            trusted_holder: None,
         };
 
         fixture.port.commit(write).await.expect("production commit");

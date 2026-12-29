@@ -33,6 +33,32 @@ pub fn schedule_holder(schedule_id: &str) -> String {
     format!("{SCHEDULE_HOLDER_PREFIX}{schedule_id}")
 }
 
+/// Resolve the schedule-run holder bound to `session_id`.
+///
+/// Returns `Some(daemon:schedule:<schedule_id>)` only when a `creator_schedules`
+/// row for `creator_id` currently runs `session_id`; any other session or
+/// creator yields `None`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn schedule_holder_for_run(
+    pool: &SqlitePool,
+    creator_id: &str,
+    session_id: &str,
+) -> Result<Option<String>, LocalDbError> {
+    let schedule_id: Option<String> = sqlx::query_scalar::<_, String>(
+        "SELECT schedule_id FROM creator_schedules \
+         WHERE creator_id = ? AND current_session_id = ? LIMIT 1",
+    )
+    .bind(creator_id)
+    .bind(session_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    Ok(schedule_id.as_deref().map(schedule_holder))
+}
+
 /// Read the Work's current runtime-lock holder, if any.
 ///
 /// # Errors
@@ -284,7 +310,7 @@ pub fn ttl_from_env() -> i64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::test_support::fresh_pool;
+    use crate::test_support::{fresh_engine_pool, fresh_pool};
     use crate::works;
 
     fn sample_work(work_id: &str) -> WorkRecord {
@@ -485,6 +511,56 @@ mod tests {
     fn test_schedule_holder_format() {
         let holder = schedule_holder("ACH20260611120000123");
         assert_eq!(holder, "daemon:schedule:ACH20260611120000123");
+    }
+
+    #[tokio::test]
+    async fn schedule_holder_for_run_matches_creator_and_session() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, created_at, updated_at) \
+             VALUES ('sess_run_1', 'ctr_test', 'test', 1, 'running', '{}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120000', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_run_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_run_1")
+                .await
+                .unwrap(),
+            Some(schedule_holder("SCH20260611120000")),
+            "the owning run resolves its schedule holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_other")
+                .await
+                .unwrap(),
+            None,
+            "a session that is not the schedule's run yields no holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_other", "sess_run_1")
+                .await
+                .unwrap(),
+            None,
+            "another creator cannot claim the schedule holder"
+        );
     }
 
     /// Two contenders start their acquire together on one barrier.
