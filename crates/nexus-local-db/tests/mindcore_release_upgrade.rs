@@ -213,8 +213,8 @@ async fn applied_migrations_below(pool: &SqlitePool) -> Vec<(i64, Vec<u8>)> {
 }
 
 async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
+    // SAFETY: test-only — row assertion against the migrated memory_spaces table.
     let space: (String,) =
-        // SAFETY: test-only — row assertion against the migrated memory_spaces table.
         sqlx::query_as("SELECT display_name FROM memory_spaces WHERE space_id = ?")
             .bind(SPACE)
             .fetch_one(pool)
@@ -222,9 +222,8 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
             .unwrap();
     assert_eq!(space.0, "Upgrade Space");
 
-    let candidate: (String, String) =
-        // SAFETY: test-only — row assertion against the migrated memory_candidates table.
-        sqlx::query_as(
+    // SAFETY: test-only — row assertion against the migrated memory_candidates table.
+    let candidate: (String, String) = sqlx::query_as(
         "SELECT content_json, extensions_json FROM memory_candidates WHERE candidate_id = ?",
     )
     .bind(CANDIDATE)
@@ -236,9 +235,8 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
         ("{\"text\":\"pending upgrade\"}".to_owned(), "{}".to_owned())
     );
 
-    let record: (String, String) =
-        // SAFETY: test-only — row assertion against the migrated memory_records table.
-        sqlx::query_as(
+    // SAFETY: test-only — row assertion against the migrated memory_records table.
+    let record: (String, String) = sqlx::query_as(
         "SELECT content_json, extensions_json FROM memory_records WHERE record_id = ?",
     )
     .bind(RECORD)
@@ -253,15 +251,15 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
         )
     );
 
+    // SAFETY: test-only — row assertion against the migrated kb_key_blocks table.
     let carrier: (String, String, String, i64) =
-        // SAFETY: test-only — row assertion against the migrated kb_key_blocks table.
         sqlx::query_as(
-        "SELECT owner_kind, world_id, body_json, revision FROM kb_key_blocks WHERE key_block_id = ?",
-    )
-    .bind(CARRIER)
-    .fetch_one(pool)
-    .await
-    .unwrap();
+            "SELECT owner_kind, world_id, body_json, revision FROM kb_key_blocks WHERE key_block_id = ?",
+        )
+        .bind(CARRIER)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     assert_eq!(
         carrier,
         (
