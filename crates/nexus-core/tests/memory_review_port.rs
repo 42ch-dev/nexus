@@ -852,12 +852,11 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
         matches!(&retried, CoreError::ActorConflict { code, .. } if code == "character_fragment_already_shared"),
         "got {retried:?}"
     );
-    let mut expected = vec![Some(binding_id), Some(unrelated_binding)];
-    expected.sort();
+    let expected = vec![Some(unrelated_binding)];
     assert_eq!(
         soul_narrative_scopes(&env, &character_id).await,
         expected,
-        "the retry invalidated only the shared scope; no provider recovery row remains"
+        "the retry invalidated the shared and old-binding scopes"
     );
     let shared = core
         .list_character_memory_fragments(&principal, character_id, None, 50, 0)

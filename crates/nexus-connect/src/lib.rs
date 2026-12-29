@@ -21,11 +21,6 @@
 //! ([`error`]), and the reserved builtin tool ids the admission chain needs
 //! are injected by the composing side (`start_peer_tools_lane`) rather than
 //! read from a core registry.
-//!
-//! `memory-remote` compiles this crate for [`ws_transport`] alone: the remote
-//! memory client dials through the one product WS `Transport` without
-//! enabling any accept/session/peer-control/rmcp cohort below
-//! (n3-provider-binding.md §6).
 
 pub mod error;
 

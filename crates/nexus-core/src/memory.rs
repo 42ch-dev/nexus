@@ -1265,7 +1265,12 @@ impl MemoryAdapter {
     /// On success the provider transaction has committed exactly the placement
     /// change this call requested, so the caller states the outcome from the
     /// record it already validated instead of reading the record again.
-    async fn promote_fragment(&self, record_id: &str, expected_revision: u64) -> CoreResult<()> {
+    async fn promote_fragment(
+        &self,
+        record_id: &str,
+        expected_revision: u64,
+        source_binding: &str,
+    ) -> CoreResult<()> {
         let key = idempotency_key("promote", record_id)?;
         let request: spoke_schemas::MemoryRecordsPromoteRequest = map_wire(json!({
             "space_id": self.port.space_id(),
@@ -1274,32 +1279,47 @@ impl MemoryAdapter {
             "expected_revision": expected_revision,
             "idempotency_key": &key,
         }))?;
+        // Record the old binding before the promotion commits, so an
+        // interrupted invalidation still knows which scope to clear on retry.
+        self.port
+            .record_soul_invalidation(record_id, source_binding)
+            .await
+            .map_err(|error| internal_err("memory_soul_invalidation", error))?;
         match self.port.promote_record(&self.principal, request).await {
             SpokeResult::Ok(_) => Ok(()),
-            SpokeResult::Reject(reject) => Err(match reject.code {
-                SpokeRejectCode::NotFound if self.proves(&reject, &[SpokeRejectCode::NotFound]) => {
-                    not_found("character memory fragment", &format!("'{record_id}'"))
-                }
-                SpokeRejectCode::RevisionConflict => CoreError::ActorConflict {
-                    code: "version_mismatch".to_string(),
-                    message: format!("fragment revision mismatch: {}", reject.message),
-                },
-                _ => self.refuse(&reject),
-            }),
+            SpokeResult::Reject(reject) => {
+                let _ = self.port.clear_soul_invalidation(record_id).await;
+                Err(match reject.code {
+                    SpokeRejectCode::NotFound
+                        if self.proves(&reject, &[SpokeRejectCode::NotFound]) =>
+                    {
+                        not_found("character memory fragment", &format!("'{record_id}'"))
+                    }
+                    SpokeRejectCode::RevisionConflict => CoreError::ActorConflict {
+                        code: "version_mismatch".to_string(),
+                        message: format!("fragment revision mismatch: {}", reject.message),
+                    },
+                    _ => self.refuse(&reject),
+                })
+            }
         }
     }
 
     /// The placement a committed promotion left for one record, while the
     /// SOUL-narrative invalidation it owes has not run (R4-F3 round 2).
-    ///
-    /// The MindCore port keeps no provider-local recovery row.
-    async fn soul_invalidation_binding(&self, _record_id: &str) -> CoreResult<Option<String>> {
-        Ok(None)
+    async fn soul_invalidation_binding(&self, record_id: &str) -> CoreResult<Option<String>> {
+        self.port
+            .soul_invalidation_binding(record_id)
+            .await
+            .map_err(|error| internal_err("memory_soul_invalidation", error))
     }
 
     /// Clear that recovery row once the invalidation ran.
-    async fn finish_soul_invalidation(&self, _record_id: &str) -> CoreResult<()> {
-        Ok(())
+    async fn finish_soul_invalidation(&self, record_id: &str) -> CoreResult<()> {
+        self.port
+            .clear_soul_invalidation(record_id)
+            .await
+            .map_err(|error| internal_err("memory_soul_invalidation", error))
     }
 }
 
@@ -2632,7 +2652,7 @@ impl CoreService {
             provider_revision,
         )?;
         memory
-            .promote_fragment(&record_id, stored_revision)
+            .promote_fragment(&record_id, stored_revision, &source_binding)
             .await?;
         self.invalidate_character_soul_narratives(&memory, Some(source_binding.as_str()))
             .await?;

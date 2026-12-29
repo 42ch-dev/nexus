@@ -33,10 +33,8 @@ pub const FACT_KIND: &str = "fact";
 /// repeated because the DTO is what a provider-native record offers.
 const DEFAULT_MEMORY_VERSION: u32 = 1;
 
-/// Prefix of a namespaced Nexus `MemoryKind`. The provider-side source of this
-/// string is `nexus_memory_provider::policy::NEXUS_KIND_PREFIX`; it is repeated
-/// here because this crate is a dependency of `nexus-core`, never the reverse,
-/// and the provider sits behind that edge.
+/// Prefix of a namespaced Nexus `MemoryKind`, shared with the memory pipeline's
+/// record-kind vocabulary.
 const NEXUS_KIND_PREFIX: &str = "nexus.";
 
 /// One recall `fact` record as E6 renders a fragment line.

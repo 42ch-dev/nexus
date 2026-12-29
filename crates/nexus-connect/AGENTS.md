@@ -37,16 +37,15 @@ reaches `nexus-local-db` (see Features).
 
 ## Features
 
-`nexus-connect` has no default features; six select what compiles.
+`nexus-connect` has no default features; five select what compiles.
 
 | Feature | Adds | Selected by |
 | --- | --- | --- |
 | `peer-tools` | the registry alone (`peer_tools.rs`): admission chain, collision policy, eviction | `nexus-core`'s `execution` cohort |
-| `transport` | `ws_transport.rs` plus `spoke-connect` / `tokio` / `tokio-tungstenite` / `futures-util` | `memory-remote` |
+| `transport` | `ws_transport.rs` plus `spoke-connect` / `tokio` / `tokio-tungstenite` / `futures-util` | `connect-host` |
 | `connect-host` | accept / config / events / session / table / watch / peer-control cohort with its capability, contracts and home-layout inputs; implies `peer-tools` and `transport` | `nexus-core`'s `connect-host` |
 | `connect-client` | the rmcp bridge (`mcp_bridge.rs`) via `rmcp` | core `connect-client` |
 | `embedded-mcp` | the Model B shell (`mcp_embedded.rs`) plus `futures-channel` | core `embedded-mcp` |
-| `memory-remote` | `transport` alone — the WS lane the remote memory client dials | core `memory-remote` |
 
 `peer-tools` — and so every cohort built on it (`connect-host`,
 `connect-client`, `embedded-mcp`) — reaches `nexus-local-db` transitively through

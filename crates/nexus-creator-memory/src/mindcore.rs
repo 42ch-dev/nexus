@@ -8,6 +8,7 @@
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,7 +16,8 @@ use chrono::{SecondsFormat, Utc};
 use mindcore_base::boundary::CallerId;
 use mindcore_base::ids::SpaceId;
 use mindcore_base::ir::{
-    MemoryGrantRow, MemoryProfileRow, MemoryRepository, MemorySpaceRow,
+    MemoryGrantRow, MemoryJournalRow, MemoryProfileRow, MemoryProviderMetaRow, MemoryRepository,
+    MemorySpaceRow,
 };
 use mindcore_runtime::spoke::{content_digest, MemoryAdapter, MemoryStage, Tx};
 use mindcore_sqlite::SqliteMemoryRepository;
@@ -26,7 +28,10 @@ use spoke_schemas::*;
 use sqlx::SqlitePool;
 
 use crate::errors::MemoryError;
-use crate::journal::{EffectPublisher, StagedFilePublisher, RECOVERY_BOUND};
+use crate::journal::{
+    EffectPublisher, StagedFilePublisher, RECOVERY_BOUND, STATE_APPLIED, STATE_DEFERRED,
+    STATE_PENDING, STATE_QUARANTINED,
+};
 
 /// The single local space provisioned for a Creator workspace.
 pub const LOCAL_SPACE_ID: &str = "spc_local_default";
@@ -39,6 +44,10 @@ pub const MAX_PAGE_SIZE_BOUND: NonZeroU64 = match NonZeroU64::new(100) {
 };
 
 const DEFAULT_SPACE_DISPLAY_NAME: &str = "Local memory";
+/// `memory_provider_meta` key prefix for the promotion-retry invalidation row.
+const SOUL_INVALIDATION_KEY_PREFIX: &str = "soul_invalidation";
+/// `memory_provider_meta` key prefix for the durable recovery cursor.
+const RECOVERY_CURSOR_KEY_PREFIX: &str = "memory_recovery_cursor";
 
 /// The Nexus-owned `MemoryPort` implementation backed by mindcore 0.4.0.
 pub struct MindcoreMemoryPort {
@@ -46,6 +55,15 @@ pub struct MindcoreMemoryPort {
     adapter: MemoryAdapter,
     publisher: Arc<dyn EffectPublisher>,
     writable: bool,
+    recovery_needed: AtomicBool,
+}
+
+fn read_only(op: &'static str) -> SpokeReject {
+    SpokeReject {
+        code: SpokeRejectCode::NotAuthorized,
+        message: format!("{op}: memory port is read-only"),
+        details: None,
+    }
 }
 
 fn internal(message: String) -> SpokeReject {
@@ -119,9 +137,13 @@ fn transfer_refusal<T>(op: &'static str) -> SpokeResult<T> {
 }
 
 /// Begin a write transaction, encode the request, run one adapter op and finish
-/// it through the read or staged helper.
-macro_rules! port_op {
-    ($self:ident, $op:literal, $method:ident, $principal:ident, $request:ident, $finish:ident) => {{
+/// it through the staged helper. A read-only port refuses every write.
+macro_rules! port_write {
+    ($self:ident, $op:literal, $method:ident, $principal:ident, $request:ident) => {{
+        $self.recover_if_needed().await;
+        if !$self.writable {
+            return SpokeResult::Reject(read_only($op));
+        }
         let mut tx = match nexus_local_db::begin_immediate(&$self.pool).await {
             Ok(tx) => tx,
             Err(error) => {
@@ -138,7 +160,32 @@ macro_rules! port_op {
             }
         };
         let stage = $self.adapter.$method(&mut tx, $principal, raw).await;
-        $self.$finish($op, tx, stage).await
+        $self.staged($op, tx, stage).await
+    }};
+}
+
+/// Begin a deferred read transaction, encode the request, run one adapter op
+/// and finish it through the read helper.
+macro_rules! port_read {
+    ($self:ident, $op:literal, $method:ident, $principal:ident, $request:ident) => {{
+        $self.recover_if_needed().await;
+        let mut tx = match $self.pool.begin().await {
+            Ok(tx) => tx,
+            Err(error) => {
+                return SpokeResult::Reject(internal(format!("{}: begin: {error}", $op)));
+            }
+        };
+        let raw = match serde_json::to_value(&$request) {
+            Ok(raw) => raw,
+            Err(error) => {
+                return SpokeResult::Reject(internal(format!(
+                    "{}: encode request: {error}",
+                    $op
+                )));
+            }
+        };
+        let stage = $self.adapter.$method(&mut tx, $principal, raw).await;
+        $self.read($op, tx, stage).await
     }};
 }
 
@@ -170,10 +217,12 @@ impl MindcoreMemoryPort {
             adapter: MemoryAdapter::new(true),
             publisher,
             writable,
+            recovery_needed: AtomicBool::new(false),
         };
         if writable {
             port.provision(creator_id).await?;
-            port.recover_journal().await;
+            let remaining = port.recover_journal().await;
+            port.recovery_needed.store(remaining, Ordering::Release);
         }
         Ok(port)
     }
@@ -260,85 +309,265 @@ impl MindcoreMemoryPort {
             .map_err(|error| MemoryError::Journal(format!("memory provision commit: {error}")))
     }
 
-    /// One bounded recovery pass over unsettled journal intents: re-drive the
-    /// file publication from the crash-consistent disk state, then settle the
-    /// intent and its pending receipt.
-    async fn recover_journal(&self) {
+    /// Re-drive journal recovery on the next operation when an earlier
+    /// publication or settlement left an intent unsettled.
+    async fn recover_if_needed(&self) {
+        if self.recovery_needed.swap(false, Ordering::AcqRel) {
+            let remaining = self.recover_journal().await;
+            if remaining {
+                self.recovery_needed.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// `memory_provider_meta` key of one record's promotion-retry row.
+    fn soul_invalidation_key(&self, record_id: &str) -> String {
+        format!("{SOUL_INVALIDATION_KEY_PREFIX}:{}:{record_id}", self.space_id())
+    }
+
+    /// Remember the binding a committed promotion must invalidate, so a retry
+    /// after an interrupted invalidation still clears that scope (R4-F3).
+    pub async fn record_soul_invalidation(
+        &self,
+        record_id: &str,
+        binding_id: &str,
+    ) -> Result<(), MemoryError> {
+        let key = self.soul_invalidation_key(record_id);
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut tx = nexus_local_db::begin_immediate(&self.pool)
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation begin: {error}")))?;
+        SqliteMemoryRepository
+            .put_provider_meta(
+                &mut tx,
+                &MemoryProviderMetaRow {
+                    key,
+                    value: binding_id.to_string(),
+                    updated_at: now,
+                },
+            )
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation write: {error}")))?;
+        tx.commit()
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation commit: {error}")))
+    }
+
+    /// The binding an interrupted promotion invalidation still owes, if any.
+    pub async fn soul_invalidation_binding(
+        &self,
+        record_id: &str,
+    ) -> Result<Option<String>, MemoryError> {
+        let key = self.soul_invalidation_key(record_id);
+        let space = SpaceId::new(LOCAL_SPACE_ID);
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation read: {error}")))?;
+        let row = SqliteMemoryRepository
+            .provider_meta(&mut tx, &space, &key)
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation read: {error}")))?;
+        Ok(row.map(|row| row.value))
+    }
+
+    /// Clear the promotion-retry row once its invalidation ran.
+    pub async fn clear_soul_invalidation(&self, record_id: &str) -> Result<(), MemoryError> {
+        let key = self.soul_invalidation_key(record_id);
+        let space = SpaceId::new(LOCAL_SPACE_ID);
+        let mut tx = nexus_local_db::begin_immediate(&self.pool)
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation clear: {error}")))?;
+        SqliteMemoryRepository
+            .delete_provider_meta(&mut tx, &space, &key)
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation clear: {error}")))?;
+        tx.commit()
+            .await
+            .map_err(|error| MemoryError::Journal(format!("soul invalidation clear: {error}")))
+    }
+
+    /// Replace one unsettled intent's lifecycle state under its observed state.
+    async fn set_intent_state(
+        &self,
+        intent: &MemoryJournalRow,
+        state: &str,
+    ) -> Result<(), String> {
+        let mut row = intent.clone();
+        row.state = state.to_string();
+        row.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut tx = nexus_local_db::begin_immediate(&self.pool)
+            .await
+            .map_err(|error| error.to_string())?;
+        let updated = SqliteMemoryRepository
+            .update_journal_intent(&mut tx, &row, &intent.state)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !updated {
+            return Err("journal intent moved before its recovery state was recorded".to_string());
+        }
+        tx.commit().await.map_err(|error| error.to_string())
+    }
+
+    /// Settle one published intent: reset a deferred intent to `pending` (the
+    /// only state `settle_journal` accepts), then commit the settlement.
+    async fn settle_intent(
+        &self,
+        space: &SpaceId,
+        intent: &MemoryJournalRow,
+    ) -> Result<(), String> {
+        if intent.state != STATE_PENDING {
+            self.set_intent_state(intent, STATE_PENDING).await?;
+        }
+        let mut tx = nexus_local_db::begin_immediate(&self.pool)
+            .await
+            .map_err(|error| error.to_string())?;
+        match self
+            .adapter
+            .settle_journal(&mut tx, space, &intent.receipt_id)
+            .await
+        {
+            SpokeResult::Ok(_) => tx.commit().await.map_err(|error| error.to_string()),
+            SpokeResult::Reject(reject) => Err(reject.message),
+        }
+    }
+
+    /// One bounded recovery pass over unsettled journal intents, rotating a
+    /// durable cursor across passes so a persistently failing head cannot
+    /// starve the tail. Quarantined intents are terminal and skipped; a
+    /// quarantining or failing target records its state and is retried or
+    /// skipped on a later pass. Returns whether work remains unsettled.
+    async fn recover_journal(&self) -> bool {
         let space = SpaceId::new(LOCAL_SPACE_ID.to_string());
         let repository = SqliteMemoryRepository;
+        let cursor_key = format!("{RECOVERY_CURSOR_KEY_PREFIX}:{LOCAL_SPACE_ID}");
         let mut tx = match nexus_local_db::begin_immediate(&self.pool).await {
             Ok(tx) => tx,
             Err(error) => {
                 tracing::warn!(?error, "memory journal recovery scan skipped");
-                return;
+                return true;
             }
         };
-        let unsettled = match repository
-            .has_unsettled_intent_in_space(&mut tx, &space)
+        let cursor: i64 = match repository.provider_meta(&mut tx, &space, &cursor_key).await {
+            Ok(Some(row)) => row.value.parse().unwrap_or(0),
+            Ok(None) => 0,
+            Err(error) => {
+                tracing::warn!(?error, "memory journal recovery scan skipped");
+                return true;
+            }
+        };
+        let rows: Vec<(i64, String)> = match sqlx::query_as(
+            "SELECT seq, receipt_id FROM memory_journal \
+             WHERE space_id = ? AND state NOT IN ('applied', 'quarantined') AND seq > ? \
+             ORDER BY seq LIMIT ?",
+        )
+        .bind(space.as_str())
+        .bind(cursor)
+        .bind(RECOVERY_BOUND)
+        .fetch_all(&mut *tx)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(?error, "memory journal recovery scan skipped");
+                return true;
+            }
+        };
+        let rows = if rows.is_empty() && cursor > 0 {
+            match sqlx::query_as(
+                "SELECT seq, receipt_id FROM memory_journal \
+                 WHERE space_id = ? AND state NOT IN ('applied', 'quarantined') \
+                 ORDER BY seq LIMIT ?",
+            )
+            .bind(space.as_str())
+            .bind(RECOVERY_BOUND)
+            .fetch_all(&mut *tx)
             .await
-        {
-            Ok(unsettled) => unsettled,
-            Err(error) => {
-                tracing::warn!(?error, "memory journal recovery scan skipped");
-                return;
-            }
-        };
-        if !unsettled {
-            return;
-        }
-        let receipts = match repository.receipt_summaries(&mut tx, &space).await {
-            Ok(receipts) => receipts,
-            Err(error) => {
-                tracing::warn!(?error, "memory journal recovery scan skipped");
-                return;
-            }
-        };
-        let mut intents = Vec::new();
-        for receipt in receipts
-            .into_iter()
-            .filter(|receipt| receipt.status == "pending")
-        {
-            match repository
-                .journal_by_receipt(&mut tx, &receipt.receipt_id)
-                .await
             {
-                Ok(Some(intent)) if intent.state != "applied" => intents.push(intent),
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::warn!(?error, "memory journal recovery scan skipped");
+                    return true;
+                }
+            }
+        } else {
+            rows
+        };
+        if rows.is_empty() {
+            return false;
+        }
+        let mut intents = Vec::with_capacity(rows.len());
+        for (_, receipt_id) in &rows {
+            match repository.journal_by_receipt(&mut tx, receipt_id).await {
+                Ok(Some(intent))
+                    if intent.state != STATE_APPLIED && intent.state != STATE_QUARANTINED =>
+                {
+                    intents.push(intent);
+                }
                 Ok(_) => {}
                 Err(error) => {
-                    tracing::warn!(%receipt.receipt_id, ?error, "memory journal intent unreadable");
+                    tracing::warn!(%receipt_id, ?error, "memory journal intent unreadable");
                 }
             }
         }
-        drop(tx);
-        intents.sort_by_key(|intent| (intent.state == "quarantined", intent.seq));
-        intents.truncate(usize::try_from(RECOVERY_BOUND).unwrap_or(usize::MAX));
+        let last_seq = rows.last().map_or(cursor, |(seq, _)| *seq);
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        if let Err(error) = repository
+            .put_provider_meta(
+                &mut tx,
+                &MemoryProviderMetaRow {
+                    key: cursor_key,
+                    value: last_seq.to_string(),
+                    updated_at: now,
+                },
+            )
+            .await
+        {
+            tracing::warn!(?error, "memory journal recovery cursor not saved");
+        }
+        if let Err(error) = tx.commit().await {
+            tracing::warn!(?error, "memory journal recovery scan commit failed");
+            return true;
+        }
+        let mut work_remains = false;
         for intent in intents {
-            if let Err(error) = self
+            match self
                 .publisher
                 .recover(&intent.receipt_id, &intent.targets)
                 .await
             {
-                tracing::warn!(%intent.receipt_id, %error, "memory journal recovery skipped");
-                continue;
-            }
-            let settled = async {
-                let mut tx = nexus_local_db::begin_immediate(&self.pool)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                match self
-                    .adapter
-                    .settle_journal(&mut tx, &space, &intent.receipt_id)
-                    .await
-                {
-                    SpokeResult::Ok(_) => tx.commit().await.map_err(|error| error.to_string()),
-                    SpokeResult::Reject(reject) => Err(reject.message),
+                Ok(()) => {
+                    if let Err(error) = self.settle_intent(&space, &intent).await {
+                        tracing::warn!(%intent.receipt_id, %error, "memory journal settle skipped");
+                        work_remains = true;
+                    }
+                }
+                Err(MemoryError::Quarantined(reason)) => {
+                    tracing::warn!(%intent.receipt_id, %reason, "memory journal intent quarantined");
+                    if let Err(error) = self.set_intent_state(&intent, STATE_QUARANTINED).await {
+                        tracing::warn!(
+                            %intent.receipt_id,
+                            %error,
+                            "memory journal quarantine state not saved"
+                        );
+                        work_remains = true;
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%intent.receipt_id, %error, "memory journal recovery deferred");
+                    if let Err(state_error) = self.set_intent_state(&intent, STATE_DEFERRED).await {
+                        tracing::warn!(
+                            %intent.receipt_id,
+                            %state_error,
+                            "memory journal deferred state not saved"
+                        );
+                    }
+                    work_remains = true;
                 }
             }
-            .await;
-            if let Err(error) = settled {
-                tracing::warn!(%intent.receipt_id, %error, "memory journal settle skipped");
-            }
         }
+        work_remains
     }
 
     /// Commit a read op's `Ready` stage and decode its pinned response.
@@ -402,11 +631,11 @@ impl MindcoreMemoryPort {
                 )));
             }
         };
-        let mut effects = match SqliteMemoryRepository
+        let mut intent = match SqliteMemoryRepository
             .journal_by_receipt(&mut tx, &receipt_id)
             .await
         {
-            Ok(Some(intent)) => intent.targets,
+            Ok(Some(intent)) => intent,
             Ok(None) => {
                 return SpokeResult::Reject(internal(format!(
                     "{op}: journal intent {receipt_id} missing"
@@ -419,7 +648,8 @@ impl MindcoreMemoryPort {
             }
         };
         if let Some(prior) = prior {
-            for effect in &mut effects {
+            let mut patched = false;
+            for effect in &mut intent.targets {
                 let is_profile = effect
                     .get("path")
                     .and_then(Value::as_str)
@@ -431,15 +661,39 @@ impl MindcoreMemoryPort {
                 {
                     if let Some(object) = effect.as_object_mut() {
                         object.insert("prior".to_string(), Value::String(prior.clone()));
+                        patched = true;
+                    }
+                }
+            }
+            // Persist the patched predecessor digest in tx1 so recovery reads
+            // the same targets the publisher receives (W-2).
+            if patched {
+                intent.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                match SqliteMemoryRepository
+                    .update_journal_intent(&mut tx, &intent, STATE_PENDING)
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return SpokeResult::Reject(uncertain(format!(
+                            "{op}: journal intent moved before publication"
+                        )));
+                    }
+                    Err(error) => {
+                        return SpokeResult::Reject(internal(format!(
+                            "{op}: persist journal targets: {error}"
+                        )));
                     }
                 }
             }
         }
+        let effects = intent.targets;
         if let Err(error) = tx.commit().await {
             return SpokeResult::Reject(uncertain(format!("{op}: commit failed: {error}")));
         }
         if let Err(error) = self.publisher.publish(&receipt_id, &effects).await {
             tracing::warn!(%receipt_id, %error, "memory file publication failed");
+            self.recovery_needed.store(true, Ordering::Release);
             return SpokeResult::Reject(uncertain(format!(
                 "{op}: publication failed: {error}"
             )));
@@ -447,6 +701,7 @@ impl MindcoreMemoryPort {
         let mut tx2 = match nexus_local_db::begin_immediate(&self.pool).await {
             Ok(tx2) => tx2,
             Err(error) => {
+                self.recovery_needed.store(true, Ordering::Release);
                 return SpokeResult::Reject(uncertain(format!(
                     "{op}: settle begin failed: {error}"
                 )));
@@ -454,9 +709,13 @@ impl MindcoreMemoryPort {
         };
         let body = match self.adapter.settle_journal(&mut tx2, &space, &receipt_id).await {
             SpokeResult::Ok(body) => body,
-            SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
+            SpokeResult::Reject(reject) => {
+                self.recovery_needed.store(true, Ordering::Release);
+                return SpokeResult::Reject(reject);
+            }
         };
         if let Err(error) = tx2.commit().await {
+            self.recovery_needed.store(true, Ordering::Release);
             return SpokeResult::Reject(uncertain(format!(
                 "{op}: settle commit failed: {error}"
             )));
@@ -472,7 +731,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryDescribeRequest,
     ) -> SpokeResult<MemoryDescribeResponse> {
-        port_op!(self, "memory.describe", describe, principal, request, read)
+        port_read!(self, "memory.describe", describe, principal, request)
     }
 
     async fn list_spaces(
@@ -480,7 +739,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesListRequest,
     ) -> SpokeResult<MemorySpacesListResponse> {
-        port_op!(self, "memory.spaces.list", list_spaces, principal, request, read)
+        port_read!(self, "memory.spaces.list", list_spaces, principal, request)
     }
 
     async fn create_space(
@@ -488,7 +747,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesCreateRequest,
     ) -> SpokeResult<MemorySpacesCreateResponse> {
-        port_op!(self, "memory.spaces.create", create_space, principal, request, staged)
+        port_write!(self, "memory.spaces.create", create_space, principal, request)
     }
 
     async fn freeze_space(
@@ -496,7 +755,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesFreezeRequest,
     ) -> SpokeResult<MemorySpacesFreezeResponse> {
-        port_op!(self, "memory.spaces.freeze", freeze_space, principal, request, staged)
+        port_write!(self, "memory.spaces.freeze", freeze_space, principal, request)
     }
 
     async fn unfreeze_space(
@@ -504,7 +763,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySpacesUnfreezeRequest,
     ) -> SpokeResult<MemorySpacesUnfreezeResponse> {
-        port_op!(self, "memory.spaces.unfreeze", unfreeze_space, principal, request, staged)
+        port_write!(self, "memory.spaces.unfreeze", unfreeze_space, principal, request)
     }
 
     async fn ensure_subject(
@@ -512,7 +771,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySubjectsEnsureRequest,
     ) -> SpokeResult<MemorySubjectsEnsureResponse> {
-        port_op!(self, "memory.subjects.ensure", ensure_subject, principal, request, staged)
+        port_write!(self, "memory.subjects.ensure", ensure_subject, principal, request)
     }
 
     async fn get_subject(
@@ -520,7 +779,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySubjectsGetRequest,
     ) -> SpokeResult<MemorySubjectsGetResponse> {
-        port_op!(self, "memory.subjects.get", get_subject, principal, request, read)
+        port_read!(self, "memory.subjects.get", get_subject, principal, request)
     }
 
     async fn fence_subject(
@@ -528,7 +787,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemorySubjectsFenceRequest,
     ) -> SpokeResult<MemorySubjectsFenceResponse> {
-        port_op!(self, "memory.subjects.fence", fence_subject, principal, request, staged)
+        port_write!(self, "memory.subjects.fence", fence_subject, principal, request)
     }
 
     async fn list_grants(
@@ -536,7 +795,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryGrantsListRequest,
     ) -> SpokeResult<MemoryGrantsListResponse> {
-        port_op!(self, "memory.grants.list", list_grants, principal, request, read)
+        port_read!(self, "memory.grants.list", list_grants, principal, request)
     }
 
     async fn grant(
@@ -544,7 +803,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryGrantsGrantRequest,
     ) -> SpokeResult<MemoryGrantsGrantResponse> {
-        port_op!(self, "memory.grants.grant", grant, principal, request, staged)
+        port_write!(self, "memory.grants.grant", grant, principal, request)
     }
 
     async fn revoke_grant(
@@ -552,7 +811,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryGrantsRevokeRequest,
     ) -> SpokeResult<MemoryGrantsRevokeResponse> {
-        port_op!(self, "memory.grants.revoke", revoke_grant, principal, request, staged)
+        port_write!(self, "memory.grants.revoke", revoke_grant, principal, request)
     }
 
     async fn capture(
@@ -560,7 +819,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCaptureRequest,
     ) -> SpokeResult<MemoryCaptureResponse> {
-        port_op!(self, "memory.capture", capture, principal, request, staged)
+        port_write!(self, "memory.capture", capture, principal, request)
     }
 
     async fn list_candidates(
@@ -568,7 +827,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesListRequest,
     ) -> SpokeResult<MemoryCandidatesListResponse> {
-        port_op!(self, "memory.candidates.list", list_candidates, principal, request, read)
+        port_read!(self, "memory.candidates.list", list_candidates, principal, request)
     }
 
     async fn get_candidate(
@@ -576,7 +835,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesGetRequest,
     ) -> SpokeResult<MemoryCandidatesGetResponse> {
-        port_op!(self, "memory.candidates.get", get_candidate, principal, request, read)
+        port_read!(self, "memory.candidates.get", get_candidate, principal, request)
     }
 
     async fn dismiss_candidate(
@@ -584,7 +843,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesDismissRequest,
     ) -> SpokeResult<MemoryCandidatesDismissResponse> {
-        port_op!(self, "memory.candidates.dismiss", dismiss_candidate, principal, request, staged)
+        port_write!(self, "memory.candidates.dismiss", dismiss_candidate, principal, request)
     }
 
     async fn review_candidate(
@@ -592,7 +851,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryCandidatesReviewRequest,
     ) -> SpokeResult<MemoryCandidatesReviewResponse> {
-        port_op!(self, "memory.candidates.review", review_candidate, principal, request, staged)
+        port_write!(self, "memory.candidates.review", review_candidate, principal, request)
     }
 
     async fn create_record(
@@ -600,7 +859,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsCreateRequest,
     ) -> SpokeResult<MemoryRecordsCreateResponse> {
-        port_op!(self, "memory.records.create", create_record, principal, request, staged)
+        port_write!(self, "memory.records.create", create_record, principal, request)
     }
 
     async fn get_record(
@@ -608,7 +867,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsGetRequest,
     ) -> SpokeResult<MemoryRecordsGetResponse> {
-        port_op!(self, "memory.records.get", get_record, principal, request, read)
+        port_read!(self, "memory.records.get", get_record, principal, request)
     }
 
     async fn update_record(
@@ -616,7 +875,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsUpdateRequest,
     ) -> SpokeResult<MemoryRecordsUpdateResponse> {
-        port_op!(self, "memory.records.update", update_record, principal, request, staged)
+        port_write!(self, "memory.records.update", update_record, principal, request)
     }
 
     async fn delete_record(
@@ -624,7 +883,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsDeleteRequest,
     ) -> SpokeResult<MemoryRecordsDeleteResponse> {
-        port_op!(self, "memory.records.delete", delete_record, principal, request, staged)
+        port_write!(self, "memory.records.delete", delete_record, principal, request)
     }
 
     async fn list_records(
@@ -632,7 +891,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsListRequest,
     ) -> SpokeResult<MemoryRecordsListResponse> {
-        port_op!(self, "memory.records.list", list_records, principal, request, read)
+        port_read!(self, "memory.records.list", list_records, principal, request)
     }
 
     async fn promote_record(
@@ -640,7 +899,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecordsPromoteRequest,
     ) -> SpokeResult<MemoryRecordsPromoteResponse> {
-        port_op!(self, "memory.records.promote", promote_record, principal, request, staged)
+        port_write!(self, "memory.records.promote", promote_record, principal, request)
     }
 
     async fn recall(
@@ -648,7 +907,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryRecallRequest,
     ) -> SpokeResult<MemoryRecallResponse> {
-        port_op!(self, "memory.recall", recall, principal, request, read)
+        port_read!(self, "memory.recall", recall, principal, request)
     }
 
     async fn get_profile(
@@ -656,7 +915,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryProfileGetRequest,
     ) -> SpokeResult<MemoryProfileGetResponse> {
-        port_op!(self, "memory.profile.get", get_profile, principal, request, read)
+        port_read!(self, "memory.profile.get", get_profile, principal, request)
     }
 
     async fn update_profile(
@@ -665,6 +924,10 @@ impl MemoryPort for MindcoreMemoryPort {
         request: MemoryProfileUpdateRequest,
     ) -> SpokeResult<MemoryProfileUpdateResponse> {
         let op = "memory.profile.update";
+        self.recover_if_needed().await;
+        if !self.writable {
+            return SpokeResult::Reject(read_only(op));
+        }
         let mut tx = match nexus_local_db::begin_immediate(&self.pool).await {
             Ok(tx) => tx,
             Err(error) => return SpokeResult::Reject(internal(format!("{op}: begin: {error}"))),
@@ -711,7 +974,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryReflectionsStateRequest,
     ) -> SpokeResult<MemoryReflectionsStateResponse> {
-        port_op!(self, "memory.reflections.state", get_reflection_state, principal, request, read)
+        port_read!(self, "memory.reflections.state", get_reflection_state, principal, request)
     }
 
     async fn list_reflections(
@@ -719,7 +982,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryReflectionsListRequest,
     ) -> SpokeResult<MemoryReflectionsListResponse> {
-        port_op!(self, "memory.reflections.list", list_reflections, principal, request, read)
+        port_read!(self, "memory.reflections.list", list_reflections, principal, request)
     }
 
     async fn generate_reflection(
@@ -728,6 +991,10 @@ impl MemoryPort for MindcoreMemoryPort {
         request: MemoryReflectionsGenerateRequest,
     ) -> SpokeResult<MemoryReflectionsGenerateResponse> {
         let op = "memory.reflections.generate";
+        self.recover_if_needed().await;
+        if !self.writable {
+            return SpokeResult::Reject(read_only(op));
+        }
         let mut tx = match nexus_local_db::begin_immediate(&self.pool).await {
             Ok(tx) => tx,
             Err(error) => return SpokeResult::Reject(internal(format!("{op}: begin: {error}"))),
@@ -787,7 +1054,7 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryReceiptsGetRequest,
     ) -> SpokeResult<MemoryReceiptsGetResponse> {
-        port_op!(self, "memory.receipts.get", get_receipt, principal, request, read)
+        port_read!(self, "memory.receipts.get", get_receipt, principal, request)
     }
 
     async fn create_export(

@@ -5,6 +5,7 @@
 //! opens its own storage.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -18,8 +19,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use spoke_operations::{MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
 use spoke_schemas::{
-    MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryExportsCreateRequest, Principal,
-    MemoryRecordsCreateRequest, MemoryRecordsListRequest, MemorySubjectsEnsureRequest,
+    MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryExportsCreateRequest,
+    MemoryProfileGetRequest, MemoryProfileUpdateRequest, Principal, MemoryRecordsCreateRequest,
+    MemoryRecordsListRequest, MemorySubjectsEnsureRequest,
 };
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -111,6 +113,51 @@ fn records_list_request() -> MemoryRecordsListRequest {
         "subject_id": SUBJECT,
         "selection": { "mode": "subject_all" },
     }))
+}
+
+fn profile_update_request(
+    key: &str,
+    revision: Option<u64>,
+    body: &str,
+) -> MemoryProfileUpdateRequest {
+    dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "profile_kind": "personality",
+        "expected_revision": revision,
+        "document": { "format": "markdown", "body": body },
+        "idempotency_key": key,
+    }))
+}
+
+fn profile_get_request() -> MemoryProfileGetRequest {
+    dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "profile_kinds": ["personality"],
+    }))
+}
+
+/// Fails the first publication only, then behaves like a healthy publisher.
+struct FailOncePublisher {
+    failed: AtomicBool,
+}
+
+#[async_trait]
+impl EffectPublisher for FailOncePublisher {
+    async fn publish(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
+        if self.failed.swap(true, Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(MemoryError::Journal(
+                "simulated transient publish failure".to_string(),
+            ))
+        }
+    }
+
+    async fn recover(&self, _receipt_id: &str, _effects: &[Value]) -> Result<(), MemoryError> {
+        Ok(())
+    }
 }
 
 /// Records every published effect set and, at publish time (before settlement
@@ -505,6 +552,120 @@ async fn c5_transfer_ops_refuse_without_writing() {
     .await
     .expect("sqlite_master");
     assert!(tables.is_empty(), "no transfer tables: {tables:?}");
+}
+
+/// W-3: a transient publication failure does not wedge the subject for the
+/// lifetime of the port; the next operation re-drives recovery and the
+/// same-key retry returns the committed result.
+#[tokio::test]
+async fn w3_transient_publish_failure_recovers_on_next_op() {
+    let tmp = TempDir::new().unwrap();
+    let (_db_path, pool) = guarded_pool(&tmp).await;
+    let publisher = Arc::new(FailOncePublisher {
+        failed: AtomicBool::new(false),
+    });
+    let port =
+        MindcoreMemoryPort::open_with_publisher(pool, CREATOR, publisher, true)
+            .await
+            .expect("open");
+    let admin = admin();
+    ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
+
+    let refused = reject(
+        port.create_record(&admin, create_record_request("k-w3", TEXT))
+            .await,
+    );
+    assert_eq!(refused.code, SpokeRejectCode::OutcomeUncertain);
+
+    let created = ok(port
+        .create_record(&admin, create_record_request("k-w3", TEXT))
+        .await);
+    let created = serde_json::to_value(&created).expect("create wire");
+    assert_eq!(created["status"], "committed");
+
+    let listed = ok(port.list_records(&admin, records_list_request()).await);
+    let listed = serde_json::to_value(&listed).expect("records wire");
+    assert!(
+        listed.to_string().contains(TEXT),
+        "recovered record is listed: {listed}"
+    );
+}
+
+/// W-2: a second profile update persists its predecessor digest in the journal
+/// row's `targets_json`; after a failed publication, reopen recovery publishes
+/// over the recorded predecessor and settles the intent.
+#[tokio::test]
+async fn w2_profile_update_persists_prior_and_recovers() {
+    let tmp = TempDir::new().unwrap();
+    let (_db_path, pool) = guarded_pool(&tmp).await;
+    let file_root = tmp.path().join("memory-store");
+    let admin = admin();
+    {
+        let port = MindcoreMemoryPort::open(pool.clone(), CREATOR, file_root.clone(), true)
+            .await
+            .expect("open");
+        ok(port.ensure_subject(&admin, ensure_request(SUBJECT)).await);
+        ok(port
+            .update_profile(&admin, profile_update_request("k-w2-1", None, "first"))
+            .await);
+    }
+    {
+        let port = MindcoreMemoryPort::open_with_publisher(
+            pool.clone(),
+            CREATOR,
+            Arc::new(FailingPublisher),
+            true,
+        )
+        .await
+        .expect("open failing");
+        let refused = reject(
+            port.update_profile(&admin, profile_update_request("k-w2-2", Some(1), "second"))
+                .await,
+        );
+        assert_eq!(refused.code, SpokeRejectCode::OutcomeUncertain);
+    }
+
+    let (state, targets): (String, String) = sqlx::query_as(
+        "SELECT state, targets_json FROM memory_journal \
+         WHERE op = 'memory.profile.update' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("journal row");
+    assert_eq!(state, "pending");
+    let targets: Vec<Value> = serde_json::from_str(&targets).expect("targets json");
+    assert!(
+        targets
+            .iter()
+            .any(|target| target.get("prior").and_then(Value::as_str).is_some()),
+        "the predecessor digest is persisted in targets_json: {targets:?}"
+    );
+
+    let reopened = MindcoreMemoryPort::open(pool, CREATOR, file_root, true)
+        .await
+        .expect("reopen");
+    let profile = ok(reopened.get_profile(&admin, profile_get_request()).await);
+    let profile = serde_json::to_value(&profile).expect("profile wire");
+    assert!(
+        profile.to_string().contains("second"),
+        "recovered profile carries the second body: {profile}"
+    );
+}
+
+/// S-1: a read-only port refuses every write before opening a transaction.
+#[tokio::test]
+async fn s1_read_only_port_refuses_writes() {
+    let tmp = TempDir::new().unwrap();
+    let (_db_path, pool) = guarded_pool(&tmp).await;
+    let port = MindcoreMemoryPort::open(pool, CREATOR, tmp.path().join("memory-store"), false)
+        .await
+        .expect("open");
+    let refused = reject(
+        port.create_record(&admin(), create_record_request("k-s1", TEXT))
+            .await,
+    );
+    assert_eq!(refused.code, SpokeRejectCode::NotAuthorized);
+    assert!(refused.message.contains("read-only"), "got {}", refused.message);
 }
 
 /// C6: the adapter never constructs a pool, opens its own store or migrates.

@@ -37,11 +37,12 @@
 //!    reused — this intent's own or its recorded predecessor is obsolete and
 //!    dropped, anything else is preserved and the attempt refuses rather than
 //!    replacing it.
-//! 4. **Bounded recovery.** A reopen settles every unsettled entry of its
-//!    space ([`RECOVERY_BOUND`] entries per pass, rotating across passes so a
-//!    persistently conflicting head cannot starve the tail): a staged file
-//!    matching the intent digest is published, a scratch left by an interrupted
-//!    displacement holding that content completes the intent, a
+//! 4. **Bounded recovery.** A writable open — and the next operation after a
+//!    failed publication or settlement — settles unsettled entries of its space
+//!    ([`RECOVERY_BOUND`] entries per pass, rotating a durable cursor across
+//!    passes so a persistently failing head cannot starve the tail): a staged
+//!    file matching the intent digest is published, a scratch left by an
+//!    interrupted displacement holding that content completes the intent, a
 //!    missing/mismatched staged file is regenerated from the journaled bytes,
 //!    and an unsafe path, an I/O failure or a target holding content this
 //!    intent never produced quarantines it. An obsolete scratch (the intent's
@@ -49,28 +50,30 @@
 //!    settles, so a superseded or deleted body is never left on disk in a
 //!    hidden file; a cleanup that fails keeps the entry unsettled until a later
 //!    pass actually removes it. Objects of a subject with an unsettled entry
-//!    stay out of recall/list/get until it is resolved; a quarantined entry —
-//!    and one a bounded pass left behind, which is marked `deferred` — answers
-//!    the terminal `INTERNAL_ERROR` on that subject instead of serving
-//!    half-committed content.
+//!    stay out of recall/list/get until it is resolved; a quarantined entry
+//!    answers the terminal `INTERNAL_ERROR` on that subject instead of serving
+//!    half-committed content, and recovery records a non-quarantining failure
+//!    as `deferred` so a later pass retries it.
 //!
 //! # Who serializes the file effects, and in what order
 //!
 //! Every step above is serialized across **processes** by [`PublishFlock`]: one
-//! exclusive `flock` on `<file root>/.memory-publish.lock`, held by the whole
-//! predecessor-settlement → stage → publish → settle section. Without it the
+//! exclusive `flock` on `<file root>/.memory-publish.lock`, held across the
+//! whole stage → publish section of one publication (and across one recovery
+//! pass's target settlements). The guarded database transaction that settles
+//! the intent runs after the lease is released; the journal's pending state
+//! withholds the subject until that settlement commits. Without the flock the
 //! displacement is only ordered within one process: a second provider process
 //! could replace the target between the no-clobber link and the unlink that
 //! follows it, and the unlink would then delete bytes this intent never
 //! produced — the predecessor it displaced still sitting in the scratch.
 //!
-//! Publications of one workspace **in this process** additionally serialize on
-//! the store's workspace gate, and that gate is taken **first**. The one lock
-//! order is **gate → flock → transaction**: no path takes a write transaction
-//! before the pair, and the flock wait happens inside the gate, so at most one
-//! publication per workspace ever occupies a blocking worker waiting for the
-//! flock — a crowd of same-process waiters queues on the async gate instead of
-//! filling the pool the lock holder needs for its own file work.
+//! Publications of one workspace **in this process** serialize on the store's
+//! workspace gate, and that gate is taken **before** the flock; the flock wait
+//! happens inside the gate, so at most one publication per workspace ever
+//! occupies a blocking worker waiting for the flock — a crowd of same-process
+//! waiters queues on the async gate instead of filling the pool the lock holder
+//! needs for its own file work.
 //!
 //! The gate belongs to the blocking task that runs the wait, not to the awaiting
 //! future ([`PublishFlock::acquire`] takes the locked gate by value): a cancelled
@@ -99,9 +102,11 @@
 //! still be deleted with that name.
 //!
 //! A quarantined intent keeps its journaled payload: the projection it owes is
-//! still recoverable, so an operator who resolves the target lets a later pass
-//! re-drive the same intent (`quarantined` → `applied`). Its receipt records
-//! the failure terminally rather than reporting an outcome that never settles.
+//! still recoverable, so an operator who resolves the target resets its journal
+//! state to `pending` and a later pass re-drives the same intent
+//! (`quarantined` → `applied`). Recovery skips quarantined rows; its receipt
+//! records the failure terminally rather than reporting an outcome that never
+//! settles.
 //!
 //! The target is never overwritten blindly. [`FileEffect::prior`] carries the
 //! digest of the publisher's own previous projection of the same row, so
@@ -140,8 +145,8 @@ pub const RECOVERY_BOUND: i64 = 64;
 pub const STATE_PENDING: &str = "pending";
 pub const STATE_APPLIED: &str = "applied";
 pub const STATE_QUARANTINED: &str = "quarantined";
-/// Left over by a bounded pass: still recoverable, but no longer silently
-/// withheld — the subject's reads answer the terminal refusal (§5.2 step 5).
+/// A recovery pass failed to settle it for a non-quarantine reason; it stays
+/// withheld and a later pass retries it.
 pub const STATE_DEFERRED: &str = "deferred";
 
 /// The workspace publication lock file, at the root of the provider's own file
@@ -150,8 +155,8 @@ pub const STATE_DEFERRED: &str = "deferred";
 pub const PUBLISH_LOCK_FILE: &str = ".memory-publish.lock";
 
 /// The cross-process half of the publish lock (§5.2 step 2): an exclusive
-/// `flock` on [`PUBLISH_LOCK_FILE`], held for the whole settle → publish section
-/// of one operation (or recovery pass).
+/// `flock` on [`PUBLISH_LOCK_FILE`], held across the stage → publish section
+/// of one publication (or recovery's target settlements).
 ///
 /// Two provider **processes** on one workspace serialize their file effects
 /// through it, which is what closes the displacement window the ownership rule
@@ -274,21 +279,16 @@ impl EffectPublisher for StagedFilePublisher {
         let (lease, ()) = PublishFlock::acquire(&self.root, (), || {})
             .await
             .map_err(|error| Self::journal_error("publication lock", error))?;
-        let (root, receipt, batch) = (self.root.clone(), receipt_id.to_string(), planned.clone());
-        let (lease, staged) = lease
-            .section(move || {
-                batch
-                    .iter()
-                    .try_for_each(|effect| stage(&root, &receipt, effect))
-            })
-            .await;
-        staged.map_err(|error| Self::journal_error("staging failed", error))?;
-        let (root, receipt, batch) = (self.root.clone(), receipt_id.to_string(), planned);
+        let (root, receipt) = (self.root.clone(), receipt_id.to_string());
         let (_lease, published) = lease
             .section(move || {
-                batch
-                    .iter()
-                    .try_for_each(|effect| publish(&root, &receipt, effect))
+                for effect in &planned {
+                    stage(&root, &receipt, effect)?;
+                }
+                for effect in &planned {
+                    publish(&root, &receipt, effect)?;
+                }
+                Ok(())
             })
             .await;
         published.map_err(|error| Self::journal_error("publish failed", error))
@@ -310,7 +310,7 @@ impl EffectPublisher for StagedFilePublisher {
                 Ok(())
             })
             .await;
-        settled.map_err(MemoryError::Journal)
+        settled.map_err(MemoryError::Quarantined)
     }
 }
 
@@ -1282,7 +1282,7 @@ mod tests {
         let targets = vec![serde_json::to_value(&foreign).unwrap()];
         let error = publisher.recover("rcp_c", &targets).await.unwrap_err();
         assert!(
-            matches!(error, MemoryError::Journal(_)),
+            matches!(error, MemoryError::Quarantined(_)),
             "a conflicting target is reported: {error}"
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "foreign\n");

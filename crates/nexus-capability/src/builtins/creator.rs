@@ -15,7 +15,7 @@ use nexus_contracts::local::orchestration::{
 };
 use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use serde_json::Value;
-use spoke_operations::{MemoryPort, SpokeResult};
+use spoke_operations::{MemoryPort, SpokeRejectCode, SpokeResult};
 use std::sync::Arc;
 
 /// The provider subject id the Creator bearer uses.
@@ -114,11 +114,12 @@ impl CreatorCapabilityStore {
         "default".to_string()
     }
 
-    /// Open the MindCore memory port for one Creator workspace and ensure its
-    /// subject.
-    async fn memory_port(
+    /// Open the MindCore memory port for one Creator workspace; a read-only
+    /// open provisions nothing and runs no journal recovery.
+    async fn open_port(
         &self,
         creator_id: &str,
+        writable: bool,
     ) -> Result<(MindcoreMemoryPort, spoke_schemas::Principal), CapabilityError> {
         let root = self
             .pool
@@ -127,7 +128,7 @@ impl CreatorCapabilityStore {
             .parent()
             .map_or_else(|| std::path::PathBuf::from("."), std::path::Path::to_path_buf)
             .join(nexus_creator_memory::journal::FILES_DIR);
-        let port = MindcoreMemoryPort::open(self.pool.as_ref().clone(), creator_id, root, true)
+        let port = MindcoreMemoryPort::open(self.pool.as_ref().clone(), creator_id, root, writable)
             .await
             .map_err(|e| CapabilityError::Internal(format!("memory port open: {e}")))?;
         let principal: spoke_schemas::Principal = serde_json::from_value(serde_json::json!({
@@ -135,6 +136,16 @@ impl CreatorCapabilityStore {
             "extensions": {},
         }))
         .map_err(|e| CapabilityError::Internal(format!("memory principal: {e}")))?;
+        Ok((port, principal))
+    }
+
+    /// Open the writable MindCore memory port for one Creator workspace and
+    /// ensure its subject before a write.
+    async fn memory_port(
+        &self,
+        creator_id: &str,
+    ) -> Result<(MindcoreMemoryPort, spoke_schemas::Principal), CapabilityError> {
+        let (port, principal) = self.open_port(creator_id, true).await?;
         let subject_id = creator_memory_subject_id(creator_id);
         let ensure: spoke_schemas::MemorySubjectsEnsureRequest =
             serde_json::from_value(serde_json::json!({
@@ -166,8 +177,26 @@ impl CreatorCapabilityStore {
         limit: u32,
     ) -> Result<u32, CapabilityError> {
         let _ = limit;
-        let (port, principal) = self.memory_port(creator_id).await?;
+        let (port, principal) = self.open_port(creator_id, false).await?;
         let subject_id = creator_memory_subject_id(creator_id);
+        let get: spoke_schemas::MemorySubjectsGetRequest =
+            serde_json::from_value(serde_json::json!({
+                "space_id": port.space_id(),
+                "subject_id": subject_id,
+            }))
+            .map_err(|e| CapabilityError::Internal(format!("read_memory: {e}")))?;
+        match port.get_subject(&principal, get).await {
+            SpokeResult::Ok(_) => {}
+            SpokeResult::Reject(reject) if reject.code == SpokeRejectCode::NotFound => {
+                return Ok(0);
+            }
+            SpokeResult::Reject(reject) => {
+                return Err(CapabilityError::Internal(format!(
+                    "read_memory: {}",
+                    reject.message
+                )));
+            }
+        }
         let mut cursor: Option<String> = None;
         let mut count: u32 = 0;
         loop {
@@ -229,7 +258,7 @@ impl CreatorCapabilityStore {
         let (port, principal) = self.memory_port(creator_id).await?;
         let subject_id = creator_memory_subject_id(creator_id);
         let now = chrono::Utc::now().to_rfc3339();
-        let fragment_id = format!("frag_{}", generate_ulid());
+        let idempotency_key = format!("capwrite:{}", generate_ulid());
         let request: spoke_schemas::MemoryRecordsCreateRequest =
             serde_json::from_value(serde_json::json!({
                 "space_id": port.space_id(),
@@ -245,7 +274,7 @@ impl CreatorCapabilityStore {
                 },
                 "scope": { "visibility": "shared" },
                 "source_context_ids": [],
-                "idempotency_key": format!("capwrite:{fragment_id}"),
+                "idempotency_key": idempotency_key,
             }))
             .map_err(|e| CapabilityError::Internal(format!("write_memory: {e}")))?;
         let body = match port.create_record(&principal, request).await {

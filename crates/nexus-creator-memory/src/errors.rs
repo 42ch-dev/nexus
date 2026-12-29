@@ -99,4 +99,8 @@ pub enum MemoryError {
     /// Memory journal error.
     #[error("memory journal error: {0}")]
     Journal(String),
+
+    /// A journaled file target conflicts with bytes this intent never produced.
+    #[error("memory journal quarantined: {0}")]
+    Quarantined(String),
 }
