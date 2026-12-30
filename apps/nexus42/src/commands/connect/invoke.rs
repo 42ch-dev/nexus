@@ -200,10 +200,11 @@ use nexus_spoke_adapter::manifest::{CORE_OPS, LOCAL_TOOL_OPS};
 use nexus_spoke_adapter::{
     is_module_identity_missing_reject, is_safe_module_id, is_world_conflict_reject,
     orchestrate_assemble, orchestrate_check_world_scoped, orchestrate_compute, orchestrate_promote,
-    orchestrate_relate, orchestrate_upsert, AssembleRequest, AssembleResponse, CheckRequest,
-    CheckResponse, ComputeRequest, ComputeResponse, KnowledgeEntryPort, NexusAdapter,
-    PromoteRequest, PromoteResponse, RelateRequest, RelateResponse, Relation, RelationPort,
-    SpokeReject, SpokeRejectCode, SpokeResult, UpsertRequest, UpsertResponse,
+    orchestrate_relate, orchestrate_upsert, AssembleCapabilities, AssembleRequest,
+    AssembleResponse, CheckRequest, CheckResponse, ComputeRequest, ComputeResponse,
+    KnowledgeEntryPort, NexusAdapter, PromoteRequest, PromoteResponse, RelateRequest,
+    RelateResponse, Relation, RelationPort, SpokeReject, SpokeRejectCode, SpokeResult,
+    UpsertRequest, UpsertResponse,
 };
 use serde_json::{Map, Value};
 use spoke_connect::InvokeHandlerV2;
@@ -1527,7 +1528,10 @@ async fn route_orchestrator(
             match orchestrate_assemble(
                 adapter,
                 request,
-                spoke_operations::AssembleCapabilities::default(),
+                AssembleCapabilities {
+                    exclude_injected: true,
+                    knowledge_view: false,
+                },
                 None,
             )
             .await
@@ -1782,6 +1786,10 @@ fn payload_collection_entries(route: Route, payload: &Value) -> usize {
                 .get("max_entries")
                 .and_then(Value::as_u64)
                 .map_or(0, |max| usize::try_from(max).unwrap_or(usize::MAX))
+                + payload
+                    .get("exclude_injected")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len)
                 + scope_array_len("entry_ids")
                 + scope_array_len("entry_types")
                 + scope_array_len("timeline_event_ids")
@@ -4621,5 +4629,182 @@ mod tests {
             connect_receipt_rows(&pool, &subject_id).await,
             vec![(metadata.operation_id.clone(), "running".to_string())]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn assemble_returns_revision_dedups_and_reinjects_stale_revision() {
+        let peer = fixed_keypair(51).public().to_peer_id();
+        let scope = scoped_scope_for(peer, &["upsert", "assemble"]);
+        let (temp, pool) = test_pool().await;
+        let ports = ConnectPorts::new(pool.clone(), None);
+        let (handler, _lane, _serializer) =
+            build_handler_with_limits(scope, ports, BridgeLimits::default());
+
+        // Seed two entries via upsert (starts at revision 1).
+        for (id, name) in [("kb_excl_a", "Alpha"), ("kb_excl_b", "Beta")] {
+            let mut entry = entry_fixture(id, WORLD_A);
+            entry["canonical_name"] = serde_json::json!(name);
+            let res = handler(
+                &peer,
+                "upsert",
+                serde_json::json!({ "knowledge_entries": [entry] }),
+            );
+            assert!(res.is_ok(), "upsert {id} should succeed: {res:?}");
+        }
+
+        // Round 1: assemble returns both entries with concrete revisions.
+        let r1 = handler(
+            &peer,
+            "assemble",
+            serde_json::json!({ "scope": { "scope_id": WORLD_A } }),
+        )
+        .expect("round 1 assemble succeeds");
+        let entries_r1 = r1["packet"]["entries"]
+            .as_array()
+            .expect("packet.entries array");
+        assert_eq!(entries_r1.len(), 2);
+        let rev_a = entries_r1
+            .iter()
+            .find(|e| e["entry_id"] == "kb_excl_a")
+            .and_then(|e| e["revision"].as_u64())
+            .expect("kb_excl_a must carry concrete revision");
+        let rev_b = entries_r1
+            .iter()
+            .find(|e| e["entry_id"] == "kb_excl_b")
+            .and_then(|e| e["revision"].as_u64())
+            .expect("kb_excl_b must carry concrete revision");
+
+        // Round 2: exclude kb_excl_a at its current revision -> only kb_excl_b returns.
+        let r2 = handler(
+            &peer,
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD_A },
+                "exclude_injected": [{ "entry_id": "kb_excl_a", "revision": rev_a }],
+            }),
+        )
+        .expect("round 2 assemble succeeds");
+        let ids_r2: Vec<&str> = r2["packet"]["entries"]
+            .as_array()
+            .expect("packet.entries array")
+            .iter()
+            .map(|e| e["entry_id"].as_str().expect("entry_id string"))
+            .collect();
+        assert_eq!(ids_r2, vec!["kb_excl_b"]);
+
+        // Round 3: bump kb_excl_a revision in storage; stale exclusion pair must re-inject it.
+        sqlx::query("UPDATE kb_key_blocks SET revision = ? WHERE key_block_id = ?")
+            .bind(i64::try_from(rev_a + 1).expect("rev fits i64"))
+            .bind("kb_excl_a")
+            .execute(&pool)
+            .await
+            .expect("bump revision");
+        let r3 = handler(
+            &peer,
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD_A },
+                "exclude_injected": [
+                    { "entry_id": "kb_excl_a", "revision": rev_a },
+                    { "entry_id": "kb_excl_b", "revision": rev_b },
+                ],
+            }),
+        )
+        .expect("round 3 assemble succeeds");
+        let r3_entries = r3["packet"]["entries"]
+            .as_array()
+            .expect("packet.entries array");
+        assert_eq!(r3_entries.len(), 1);
+        assert_eq!(r3_entries[0]["entry_id"], "kb_excl_a");
+        assert_eq!(r3_entries[0]["revision"].as_u64(), Some(rev_a + 1));
+
+        drop(temp);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn assemble_null_revision_row_fails_closed_with_invalid_input() {
+        let peer = fixed_keypair(52).public().to_peer_id();
+        let scope = scoped_scope_for(peer, &["upsert", "assemble"]);
+        let (temp, pool) = test_pool().await;
+        let ports = ConnectPorts::new(pool.clone(), None);
+        let (handler, _lane, _serializer) =
+            build_handler_with_limits(scope, ports, BridgeLimits::default());
+
+        let mut entry = entry_fixture("kb_null_rev", WORLD_A);
+        entry["canonical_name"] = serde_json::json!("NullRev");
+        handler(
+            &peer,
+            "upsert",
+            serde_json::json!({ "knowledge_entries": [entry] }),
+        )
+        .expect("upsert succeeds");
+
+        // Force revision to NULL to prove exclude_injected fails closed.
+        sqlx::query("UPDATE kb_key_blocks SET revision = NULL WHERE key_block_id = ?")
+            .bind("kb_null_rev")
+            .execute(&pool)
+            .await
+            .expect("set revision NULL");
+
+        match handler(
+            &peer,
+            "assemble",
+            serde_json::json!({ "scope": { "scope_id": WORLD_A } }),
+        ) {
+            Err(envelope) => {
+                assert_eq!(envelope.code, "invalid_input");
+                assert_eq!(
+                    envelope.details.get("field").and_then(Value::as_str),
+                    Some("revision")
+                );
+            }
+            Ok(served) => panic!("NULL revision row must fail closed, got {served}"),
+        }
+
+        drop(temp);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn assemble_payload_entry_cap_counts_exclude_injected() {
+        let peer = fixed_keypair(53).public().to_peer_id();
+        let scope = scoped_scope_for(peer, &["assemble"]);
+        let (_temp, ports) = test_ports().await;
+        let (handler, _lane, _serializer) =
+            build_handler_with_limits(scope, ports, BridgeLimits::default());
+        let exclude_injected: Vec<Value> = (0..501)
+            .map(|i| serde_json::json!({ "entry_id": format!("kb_{i}"), "revision": 1 }))
+            .collect();
+        match handler(
+            &peer,
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD_A },
+                "exclude_injected": exclude_injected,
+            }),
+        ) {
+            Err(envelope) => assert_eq!(
+                envelope.code, "payload_too_large",
+                "501 exclude_injected pairs must trip the assemble entry cap"
+            ),
+            Ok(served) => panic!("over-cap exclude_injected must reject, got {served}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unsupported_ops_extract_project_and_hydrate_return_op_unsupported() {
+        let peer = fixed_keypair(54).public().to_peer_id();
+        let scope = scoped_scope_for(peer, &["assemble"]);
+        let (_temp, ports) = test_ports().await;
+        let (handler, _lane, _serializer) =
+            build_handler_with_limits(scope, ports, BridgeLimits::default());
+        for op in ["extract", "project", "knowledge.hydrate"] {
+            match handler(&peer, op, serde_json::json!({})) {
+                Err(envelope) => assert_eq!(
+                    envelope.code, "op_unsupported",
+                    "unserved op {op:?} must return op_unsupported"
+                ),
+                Ok(served) => panic!("unserved op {op:?} must reject, got {served}"),
+            }
+        }
     }
 }

@@ -33,6 +33,11 @@ use nexus_narrative::NarrativeGateway;
 use nexus_spoke_adapter::adapter::activation::{
     apply_activation_with_hops, ActivationBudget, HopConfig, HopEdge,
 };
+use nexus_spoke_adapter::{
+    select_assemble_survivors, AssembleCapabilities, AssembleExclusionPair,
+    AssembleExclusionPairEntryId, KnowledgeEntryForAssemble,
+};
+use std::collections::HashSet;
 
 /// Section heading for World State in assembled context.
 const WORLD_STATE_HEADING: &str = "## World State";
@@ -292,6 +297,10 @@ pub struct MomentRequest {
     pub generation_stage: Option<GenerationStage>,
     /// Optional admitted Actor context (v1.184 P2). `None` is exact legacy.
     pub actor: Option<MomentActorContext>,
+    /// Optional exact `(entry_id, revision)` pairs already injected in prior
+    /// turns (`spoke-assemble-exclusion`). Matched candidates are omitted from
+    /// this turn's rendered World-KB output; stale revisions re-enter cleanly.
+    pub exclude_injected: Option<Vec<AssembleExclusionPair>>,
 }
 
 impl MomentRequest {
@@ -314,6 +323,7 @@ impl MomentRequest {
             hop_max_tokens: None,
             generation_stage: None,
             actor: None,
+            exclude_injected: None,
         }
     }
 
@@ -421,6 +431,13 @@ impl MomentRequest {
         self.actor = Some(actor);
         self
     }
+
+    /// Exclude exact `(entry_id, revision)` pairs already injected in prior turns.
+    #[must_use]
+    pub fn with_exclude_injected(mut self, exclude_injected: Vec<AssembleExclusionPair>) -> Self {
+        self.exclude_injected = Some(exclude_injected);
+        self
+    }
 }
 
 /// Assembled context from all domain sources for a single moment.
@@ -480,6 +497,11 @@ pub struct MomentContext {
     /// two `ToM` headings always empty); `None` is legacy — empty sections stay
     /// omitted.
     pub character_mind: Option<CharacterMindInput>,
+    /// Exact `(entry_id, revision)` pairs for versioned World-KB entries that
+    /// were rendered into this moment (post stage-gate). Entries without a
+    /// concrete revision are omitted honestly (never synthesized). Never
+    /// rendered into [`Self::to_full_context`].
+    pub injected_entries: Vec<AssembleExclusionPair>,
 }
 
 impl MomentContext {
@@ -790,6 +812,7 @@ where
     let mut activation_budget: Option<ActivationBudget> = None;
     let mut slot_map: Option<Vec<SlotMapEntry>> = None;
     let mut hygiene_trace: Option<Vec<crate::hygiene::HygieneTraceEntry>> = None;
+    let mut injected_entries: Vec<AssembleExclusionPair> = Vec::new();
     let world_kb = if let Some(ref world_id) = request.world_id {
         match fetch_world_kb_entries(kb_store, world_id, request).await {
             Ok(entries) if !entries.is_empty() => {
@@ -827,15 +850,18 @@ where
                 } else {
                     entries
                 };
+                let entries = filter_excluded_entries(entries, request.exclude_injected.as_deref());
                 if entries.is_empty() {
                     None
                 } else if request.activation_enabled {
-                    let (rendered, map, hygiene) =
+                    let (rendered, map, hygiene, injected) =
                         render_gated_slots(entries, request.generation_stage);
                     slot_map = Some(map);
                     hygiene_trace = Some(hygiene);
+                    injected_entries = injected;
                     rendered
                 } else {
+                    injected_entries = collect_injected_pairs(entries.iter());
                     Some(slots::format_entries(&entries))
                 }
             }
@@ -872,6 +898,7 @@ where
             a.is_character()
                 .then(|| a.character_mind.clone().unwrap_or_default())
         }),
+        injected_entries,
     };
 
     if let Some(max_tokens) = request.max_tokens {
@@ -931,6 +958,57 @@ async fn apply_directive<D: DirectiveStore>(
 /// §2 H2): which entry landed in which slot **after** the gate ran — the
 /// map reflects what actually rendered, not what activation matched — plus
 /// the DF-79 hygiene trace (per-entry applied/skipped/notes).
+/// Exclude exact `(entry_id, revision)` pairs via `spoke_operations::select_assemble_survivors`.
+///
+/// Unversioned records (`revision: None`) are never matched by an exclusion
+/// pair and are preserved verbatim. Filtering uses a safe `HashSet` keyed by
+/// `(entry_id, revision)` so the original `KnowledgeEntryRecord` values stay
+/// intact without any `unsafe` code.
+fn filter_excluded_entries(
+    entries: Vec<KnowledgeEntryRecord>,
+    exclude_injected: Option<&[AssembleExclusionPair]>,
+) -> Vec<KnowledgeEntryRecord> {
+    let Some(pairs) = exclude_injected.filter(|pairs| !pairs.is_empty()) else {
+        return entries;
+    };
+    let wrapped: Vec<KnowledgeEntryForAssemble> = entries
+        .iter()
+        .map(nexus_spoke_adapter::conversion::knowledge_record_to_spoke)
+        .map(KnowledgeEntryForAssemble::from_entry)
+        .collect();
+    let survivors: HashSet<(&str, Option<u64>)> = select_assemble_survivors(
+        &wrapped,
+        Some(pairs),
+        None,
+        AssembleCapabilities {
+            exclude_injected: true,
+            knowledge_view: false,
+        },
+    )
+    .into_iter()
+    .map(|entry| (entry.entry().entry_id.as_str(), entry.entry().revision))
+    .collect();
+    entries
+        .into_iter()
+        .filter(|entry| survivors.contains(&(entry.entry_id.as_str(), entry.revision)))
+        .collect()
+}
+
+/// Collect exact `(entry_id, revision)` pairs for entries carrying a concrete
+/// revision. Unversioned entries are omitted honestly (never synthesized).
+fn collect_injected_pairs<'a>(
+    entries: impl IntoIterator<Item = &'a KnowledgeEntryRecord>,
+) -> Vec<AssembleExclusionPair> {
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let revision = entry.revision?;
+            let entry_id = AssembleExclusionPairEntryId::try_from(entry.entry_id.as_str()).ok()?;
+            Some(AssembleExclusionPair { entry_id, revision })
+        })
+        .collect()
+}
+
 fn render_gated_slots(
     entries: Vec<KnowledgeEntryRecord>,
     stage: Option<GenerationStage>,
@@ -938,12 +1016,22 @@ fn render_gated_slots(
     Option<String>,
     Vec<SlotMapEntry>,
     Vec<crate::hygiene::HygieneTraceEntry>,
+    Vec<AssembleExclusionPair>,
 ) {
     let gated = slots::apply_stage_gate(entries, stage);
     let (hygiened, trace) = crate::hygiene::apply_hygiene(gated);
     let routing = slots::route_slots(hygiened);
     let map = routing.to_slot_map();
-    (slots::render_slots(&routing), map, trace)
+    let injected = collect_injected_pairs(
+        routing
+            .before
+            .iter()
+            .chain(routing.fallback.iter())
+            .chain(routing.after.iter())
+            .chain(routing.outlets.values().flatten())
+            .chain(routing.post_history.iter()),
+    );
+    (slots::render_slots(&routing), map, trace, injected)
 }
 
 fn render_character_mind_headings(mind: &CharacterMindInput) -> String {
@@ -1832,6 +1920,7 @@ mod tests {
             moment_directive_meta: None,
             hygiene_trace: None,
             character_mind: None,
+            injected_entries: Vec::new(),
         };
 
         let (personality, rest) = ctx.split_stage0_personality();
@@ -1874,6 +1963,7 @@ mod tests {
             moment_directive_meta: None,
             hygiene_trace: None,
             character_mind: None,
+            injected_entries: Vec::new(),
         };
 
         ctx.apply_cross_domain_truncation(50);
@@ -2894,6 +2984,117 @@ mod tests {
             );
             let full = ctx.to_full_context();
             assert!(!full.contains("StoreRowOne") && !full.contains("StoreRowTwo"));
+        }
+    }
+
+    #[tokio::test]
+    async fn exclude_injected_dedups_and_reinjects_stale_revision_activation_on_and_off() {
+        use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
+
+        for activation_enabled in [true, false] {
+            let stores = TestStores::new();
+            let mut alpha = KnowledgeEntryRecord::new("wld_1", BlockType::Character, "Alpha");
+            alpha.entry_id = "kb_alpha".to_string();
+            alpha.revision = Some(1);
+
+            let mut beta = KnowledgeEntryRecord::new("wld_1", BlockType::Character, "Beta");
+            beta.entry_id = "kb_beta".to_string();
+            beta.revision = Some(2);
+
+            let mut unversioned =
+                KnowledgeEntryRecord::new("wld_1", BlockType::Character, "Unversioned");
+            unversioned.entry_id = "kb_unversioned".to_string();
+            unversioned.revision = None;
+
+            stores
+                .kb
+                .insert_knowledge_entry(alpha.clone())
+                .await
+                .unwrap();
+            stores
+                .kb
+                .insert_knowledge_entry(beta.clone())
+                .await
+                .unwrap();
+            stores.kb.insert_knowledge_entry(unversioned).await.unwrap();
+
+            // Round 1: all three render; only versioned entries populate injected_entries.
+            let round1_req = MomentRequest::new(minimal_stage0())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled);
+            let round1 = assemble_moment(&round1_req, &stores.narrative, &stores.kb).await;
+            let kb1 = round1.world_kb.as_deref().unwrap_or("");
+            assert!(
+                kb1.contains("Alpha"),
+                "activation={activation_enabled}: {kb1}"
+            );
+            assert!(
+                kb1.contains("Beta"),
+                "activation={activation_enabled}: {kb1}"
+            );
+            assert!(
+                kb1.contains("Unversioned"),
+                "activation={activation_enabled}: {kb1}"
+            );
+            let mut round1_pairs: Vec<(&str, u64)> = round1
+                .injected_entries
+                .iter()
+                .map(|p| (p.entry_id.as_str(), p.revision))
+                .collect();
+            round1_pairs.sort_unstable();
+            assert_eq!(round1_pairs, vec![("kb_alpha", 1), ("kb_beta", 2)]);
+            assert!(
+                !round1.to_full_context().contains("injected_entries"),
+                "injected_entries must never render into to_full_context()"
+            );
+
+            // Round 2: exclude Round 1's injected pairs -> Alpha & Beta excluded, Unversioned kept.
+            let round2_req = MomentRequest::new(minimal_stage0())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled)
+                .with_exclude_injected(round1.injected_entries.clone());
+            let round2 = assemble_moment(&round2_req, &stores.narrative, &stores.kb).await;
+            let kb2 = round2.world_kb.as_deref().unwrap_or("");
+            assert!(
+                !kb2.contains("Alpha"),
+                "activation={activation_enabled}: {kb2}"
+            );
+            assert!(
+                !kb2.contains("Beta"),
+                "activation={activation_enabled}: {kb2}"
+            );
+            assert!(
+                kb2.contains("Unversioned"),
+                "activation={activation_enabled}: {kb2}"
+            );
+            assert!(round2.injected_entries.is_empty());
+
+            // Round 3: bump Alpha revision 1 -> 2, keep Round 1 exclusions -> Alpha re-injected.
+            let mut alpha_v2 = alpha;
+            alpha_v2.revision = Some(2);
+            let stores_v2 = TestStores::new();
+            stores_v2.kb.insert_knowledge_entry(alpha_v2).await.unwrap();
+            stores_v2.kb.insert_knowledge_entry(beta).await.unwrap();
+            let round3_req = MomentRequest::new(minimal_stage0())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled)
+                .with_exclude_injected(round1.injected_entries);
+            let round3 = assemble_moment(&round3_req, &stores_v2.narrative, &stores_v2.kb).await;
+            let kb3 = round3.world_kb.as_deref().unwrap_or("");
+            assert!(
+                kb3.contains("Alpha"),
+                "activation={activation_enabled}: {kb3}"
+            );
+            assert!(
+                !kb3.contains("Beta"),
+                "activation={activation_enabled}: {kb3}"
+            );
+            let round3_pairs: Vec<(&str, u64)> = round3
+                .injected_entries
+                .iter()
+                .map(|p| (p.entry_id.as_str(), p.revision))
+                .collect();
+            assert_eq!(round3_pairs, vec![("kb_alpha", 2)]);
         }
     }
 }

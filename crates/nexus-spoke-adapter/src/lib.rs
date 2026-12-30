@@ -57,6 +57,11 @@ pub mod extensions;
 // `ResolvedExtractionPort` + `extract_candidates` around upstream
 // `orchestrate_extract`. No orchestration/core import; no persistence.
 pub mod extraction;
+/// Narrative Module Pack & `OpenLoop` pure validators (SPOKE 0.20.2).
+///
+/// Strictly independent from DF-77 [`pack`] (lore bundle JSON transport
+/// envelope) — see the [module-level documentation](narrative_module_packs).
+pub mod narrative_module_packs;
 pub mod ops;
 
 /// The HostCapabilityManifest single builder SSOT (DF-72 N-C0, §4.1).
@@ -99,8 +104,15 @@ pub use spoke_operations::{
     filter_timeline_events_by_moment_scale, order_timeline_events_by_ids,
     order_timeline_events_by_precedes, OrderTimelineEventsByPrecedesOptions,
 };
+pub use spoke_operations::{
+    knowledge_entry_to_assemble_entry, select_assemble_survivors, AssembleCapabilities,
+    BuildAssemblePacketInput, KnowledgeEntryForAssemble,
+};
 pub use spoke_operations::{ExtensionMap, SpokeReject, SpokeRejectCode, SpokeResult};
 pub use spoke_schemas;
+pub use spoke_schemas::ops::assemble_request::{
+    AssembleExclusionPair, AssembleExclusionPairEntryId,
+};
 pub use spoke_schemas::{
     AssemblePacket, AssembleRequest, AssembleResponse, CheckRequest, CheckResponse, ComputeRequest,
     ComputeResponse, ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest,

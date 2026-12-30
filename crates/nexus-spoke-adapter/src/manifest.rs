@@ -218,6 +218,17 @@ pub(crate) const CAPABILITY_KE_OWNERSHIP: &str = "ke-ownership";
 /// `extract` op stays outside [`LOCAL_SERVED_OPS`].
 pub const CAPABILITY_KE_EXTRACTION: &str = "ke-extraction";
 
+/// The exact-pair assemble exclusion capability (`spoke-assemble-exclusion`).
+///
+/// Capability (not a new op): it is the conjunct on `assemble` declaring that
+/// this host composes exact entry `revision` values and enforces
+/// `exclude_injected` fail-closed.
+pub(crate) const CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION: &str = "spoke-assemble-exclusion";
+
+/// The progressive knowledge view capability (`spoke-knowledge-view`) —
+/// **never advertised by this host** until the section catalog port is wired.
+pub const CAPABILITY_SPOKE_KNOWLEDGE_VIEW: &str = "spoke-knowledge-view";
+
 /// The three baseline capabilities (N-C0 → N-C2, unchanged) — the head
 /// of [`LOCAL_CAPABILITIES`].
 ///
@@ -226,28 +237,32 @@ pub const CAPABILITY_KE_EXTRACTION: &str = "ke-extraction";
 /// only through the [`LOCAL_TOOL_OPS`] composition below.
 const BASELINE_CAPABILITIES: [&str; 3] = ["spoke-baseline", "l2-computable", "l5-fork"];
 
-/// Capabilities advertised by the local host: the baseline 3, then
-/// [`CAPABILITY_KE_OWNERSHIP`] (durable §9 — the guards are wired), then
-/// each user-locked tool id ([`LOCAL_TOOL_OPS`] order, AR-48).
+/// Capabilities advertised by the local host.
+///
+/// Composed in order from the baseline 3, [`CAPABILITY_KE_OWNERSHIP`] (durable
+/// §9 — the guards are wired), [`CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION`]
+/// (exact-pair exclusion on `assemble`), and each user-locked tool id
+/// ([`LOCAL_TOOL_OPS`] order, AR-48).
 ///
 /// The tool ids let a calling peer negotiate the served tools (spoke
 /// intersection semantics); each baseline capability maps to a production
 /// adapter port (see the honesty test below for the compile-time proof).
 /// Composed at const time from [`BASELINE_CAPABILITIES`] ++ the KE
-/// capability ++ [`LOCAL_TOOL_OPS`] (mirror of the dispatch `SERVED_OPS`
-/// const-block pattern) — adding a tool to `S` is a one-place edit in
-/// [`LOCAL_TOOL_OPS`], never a second literal here.
-pub const LOCAL_CAPABILITIES: [&str; BASELINE_CAPABILITIES.len() + 1 + LOCAL_TOOL_OPS.len()] = {
-    let mut caps = [""; BASELINE_CAPABILITIES.len() + 1 + LOCAL_TOOL_OPS.len()];
+/// capability ++ assemble exclusion ++ [`LOCAL_TOOL_OPS`] (mirror of the
+/// dispatch `SERVED_OPS` const-block pattern) — adding a tool to `S` is a
+/// one-place edit in [`LOCAL_TOOL_OPS`], never a second literal here.
+pub const LOCAL_CAPABILITIES: [&str; BASELINE_CAPABILITIES.len() + 2 + LOCAL_TOOL_OPS.len()] = {
+    let mut caps = [""; BASELINE_CAPABILITIES.len() + 2 + LOCAL_TOOL_OPS.len()];
     let mut i = 0;
     while i < BASELINE_CAPABILITIES.len() {
         caps[i] = BASELINE_CAPABILITIES[i];
         i += 1;
     }
     caps[BASELINE_CAPABILITIES.len()] = CAPABILITY_KE_OWNERSHIP;
+    caps[BASELINE_CAPABILITIES.len() + 1] = CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION;
     let mut j = 0;
     while j < LOCAL_TOOL_OPS.len() {
-        caps[BASELINE_CAPABILITIES.len() + 1 + j] = LOCAL_TOOL_OPS[j];
+        caps[BASELINE_CAPABILITIES.len() + 2 + j] = LOCAL_TOOL_OPS[j];
         j += 1;
     }
     caps
@@ -559,6 +574,11 @@ mod tests {
                 let _: &dyn crate::ComputablePorts = adapter;
                 let _: &dyn crate::BaselinePorts = adapter;
             }
+            crate::manifest::CAPABILITY_SPOKE_ASSEMBLE_EXCLUSION => {
+                let _: &dyn crate::BaselinePorts = adapter;
+                let _: &dyn crate::KnowledgeEntryPort = adapter;
+                let _: &dyn crate::KnowledgeQueryPort = adapter;
+            }
             "tools.nexus.list_observed_peers" => {
                 let _: &dyn crate::HostManifestPort = adapter;
                 let _: &dyn crate::BaselinePorts = adapter;
@@ -599,16 +619,20 @@ mod tests {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>(),
             "capabilities must be exactly the advertised locked list \
-             (baseline ++ ke-ownership ++ LOCAL_TOOL_OPS, compute names only with the feature)"
+             (baseline ++ ke-ownership ++ spoke-assemble-exclusion ++ LOCAL_TOOL_OPS, compute names only with the feature)"
         );
         for capability in [
             "spoke-memory",
             "spoke-memory-reflection",
             "spoke-memory-transfer",
+            "ke-extraction",
+            "spoke-knowledge-view",
+            "project",
+            "reasoning-complete",
         ] {
             assert!(
                 !manifest.capabilities.iter().any(|c| c == capability),
-                "capability {capability:?} must stay absent until memory adoption is authorized"
+                "capability {capability:?} must stay absent until authorized and wired"
             );
         }
         assert!(
