@@ -51,6 +51,7 @@ pub use moment::{
     MomentActorKind, MomentContext, MomentRequest, CHARACTER_MIND_MAX_ENTRY_CHARS,
     CHARACTER_MIND_MAX_MEMORY_ENTRIES, CHARACTER_MIND_MAX_SOUL_CHARS,
 };
+pub use nexus_spoke_adapter::{AssembleExclusionPair, AssembleExclusionPairEntryId};
 pub use recall::{partition, FragmentMemory, FragmentScope, RecallPartition, FACT_KIND};
 pub use stage0::Stage0Assembly;
 pub use world_context::{

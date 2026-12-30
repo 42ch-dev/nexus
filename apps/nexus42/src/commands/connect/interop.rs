@@ -460,6 +460,7 @@ async fn allowlisted_peer_handshakes_and_reads_nexus_manifest() {
             "l2-computable",
             "l5-fork",
             "ke-ownership",
+            "spoke-assemble-exclusion",
             "tools.nexus.list_observed_peers",
             "tools.nexus.list_modules"
         ])
@@ -502,6 +503,7 @@ async fn allowlisted_peer_handshakes_and_reads_nexus_manifest() {
             "l2-computable",
             "l5-fork",
             "ke-ownership",
+            "spoke-assemble-exclusion",
             "tools.nexus.list_observed_peers",
             "tools.nexus.list_modules"
         ]
@@ -572,6 +574,25 @@ fn n_c1_manifest_served_ops_match_dispatch_both_directions() {
             .collect::<Vec<_>>(),
         "advertised served_ops must equal the dispatch served-op table exactly"
     );
+
+    for forbidden in [
+        "spoke-memory",
+        "spoke-memory-reflection",
+        "spoke-memory-transfer",
+        "ke-extraction",
+        "spoke-knowledge-view",
+        "project",
+        "reasoning-complete",
+    ] {
+        assert!(
+            !wire["capabilities"]
+                .as_array()
+                .expect("capabilities array present")
+                .iter()
+                .any(|cap| cap.as_str() == Some(forbidden)),
+            "forbidden capability {forbidden:?} must stay absent from wire manifest"
+        );
+    }
 
     for op in nexus_spoke_adapter::manifest::LOCAL_TOOL_OPS {
         assert!(
@@ -3993,9 +4014,15 @@ async fn served_tool_invoke_requires_peer_to_advertise_the_capability() {
         .expect("allowlisted peer handshake succeeds");
     assert_eq!(
         absent_session.negotiated_capabilities(),
-        &["spoke-baseline", "l2-computable", "l5-fork", "ke-ownership"]
-            .map(ToString::to_string)
-            .to_vec(),
+        &[
+            "spoke-baseline",
+            "l2-computable",
+            "l5-fork",
+            "ke-ownership",
+            "spoke-assemble-exclusion"
+        ]
+        .map(ToString::to_string)
+        .to_vec(),
         "negotiation is the intersection — the absent peer's hello lacks the tool ids"
     );
     match absent_session
@@ -4788,4 +4815,275 @@ async fn connect_live_write_settlement_fault_answers_the_committed_effect_refusa
 
     host.shutdown().await.expect("host shuts down");
     peer_node.shutdown().await.expect("peer shuts down");
+}
+
+struct ExclusionInteropHarness {
+    _temp: tempfile::TempDir,
+    pool: sqlx::SqlitePool,
+    host: SpokeConnectNode,
+    peer_node: SpokeConnectNode,
+    session: spoke_connect::PeerSession,
+}
+
+async fn start_exclusion_interop_harness(
+    world: &str,
+    advertise_exclusion: bool,
+) -> ExclusionInteropHarness {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path();
+    let peer_key = Keypair::generate_ed25519();
+    let peer_peer = peer_key.public().to_peer_id();
+
+    let db_path = home.join("workspace").join("state.db");
+    let pool = crate::db::Schema::init(&db_path)
+        .await
+        .expect("workspace DB initializes");
+    seed_world(&pool, "ctr_test", world).await;
+
+    let allow_path = nexus_home_layout::connect_allowlist_path(home);
+    std::fs::create_dir_all(allow_path.parent().expect("parent dir")).expect("mkdir");
+    std::fs::write(
+        &allow_path,
+        serde_json::json!({ "peer_ids": [{
+            "peer_id": peer_peer.to_string(),
+            "world_scope": [world],
+            "grant": {
+                "creator_id": "ctr_test",
+                "actor": { "kind": "creator", "id": "ctr_test" },
+                "world_id": world,
+            },
+            "op_scope": super::invoke::SERVED_OPS,
+        }] })
+        .to_string(),
+    )
+    .expect("write allowlist");
+
+    let (config, _, _, _) = super::build_host_config(
+        home,
+        &[],
+        &["/ip4/127.0.0.1/tcp/0".to_string()],
+        Some(&db_path),
+    )
+    .await
+    .expect("host config builds");
+    let host_peer = config.identity.public().to_peer_id();
+    let host = start(config).await;
+
+    let peer_cfg = if advertise_exclusion {
+        peer_config(peer_key, vec![host_peer])
+    } else {
+        let mut manifest = nexus_manifest("peer-without-exclusion");
+        manifest
+            .capabilities
+            .retain(|cap| cap != "spoke-assemble-exclusion");
+        peer_config_with_manifest(peer_key, vec![host_peer], manifest)
+    };
+    let peer_node = start(peer_cfg).await;
+    let session = peer_node
+        .connect(host.listen_addrs()[0].clone())
+        .await
+        .expect("handshake succeeds");
+
+    ExclusionInteropHarness {
+        _temp: temp,
+        pool,
+        host,
+        peer_node,
+        session,
+    }
+}
+
+fn assemble_entry_pairs(payload: &serde_json::Value) -> Vec<(String, Option<u64>)> {
+    payload["packet"]["entries"]
+        .as_array()
+        .expect("entries array")
+        .iter()
+        .map(|e| {
+            (
+                e["entry_id"].as_str().expect("entry_id").to_string(),
+                e["revision"].as_u64(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assemble_exclusion_negotiated_peer_dedups_and_reinjects_stale_revision() {
+    const WORLD: &str = "wld_excl_interop";
+    let _guard = network_test_guard().await;
+
+    let harness = start_exclusion_interop_harness(WORLD, true).await;
+    assert!(
+        harness
+            .session
+            .negotiated_capabilities()
+            .iter()
+            .any(|c| c == "spoke-assemble-exclusion"),
+        "spoke-assemble-exclusion must negotiate between matching peers"
+    );
+
+    harness
+        .session
+        .invoke(
+            "upsert",
+            serde_json::json!({
+                "knowledge_entries": [
+                    entry_fixture("kb_int_a", "Alpha", WORLD, "confirmed", None),
+                    entry_fixture("kb_int_b", "Beta", WORLD, "confirmed", None),
+                ],
+            }),
+        )
+        .await
+        .expect("seed entries");
+
+    let r1 = harness
+        .session
+        .invoke(
+            "assemble",
+            serde_json::json!({ "scope": { "scope_id": WORLD } }),
+        )
+        .await
+        .expect("round 1 assemble");
+    let pairs_r1 = assemble_entry_pairs(&r1.payload);
+    assert_eq!(pairs_r1.len(), 2);
+    let (id_a, rev_a) = pairs_r1
+        .iter()
+        .find(|(id, _)| id == "kb_int_a")
+        .map(|(id, rev)| (id.clone(), rev.expect("concrete revision")))
+        .expect("kb_int_a present");
+    let (id_b, rev_b) = pairs_r1
+        .iter()
+        .find(|(id, _)| id == "kb_int_b")
+        .map(|(id, rev)| (id.clone(), rev.expect("concrete revision")))
+        .expect("kb_int_b present");
+
+    // Use typed AssembleExclusionPair and verify (entry_id, revision) manually
+    // because generated AssembleExclusionPair does not derive PartialEq.
+    let exclude_a = nexus_spoke_adapter::AssembleExclusionPair {
+        entry_id: nexus_spoke_adapter::AssembleExclusionPairEntryId::try_from(id_a.as_str())
+            .expect("non-empty entry_id"),
+        revision: rev_a,
+    };
+    assert_eq!(
+        (exclude_a.entry_id.as_str(), exclude_a.revision),
+        ("kb_int_a", rev_a)
+    );
+
+    let r2 = harness
+        .session
+        .invoke(
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD },
+                "exclude_injected": [exclude_a],
+            }),
+        )
+        .await
+        .expect("round 2 assemble with exclude_injected");
+    assert_eq!(
+        assemble_entry_pairs(&r2.payload),
+        vec![("kb_int_b".to_string(), Some(rev_b))]
+    );
+
+    // Bump kb_int_a revision; stale exclusion pair must re-inject it.
+    sqlx::query("UPDATE kb_key_blocks SET revision = ? WHERE key_block_id = ?")
+        .bind(i64::try_from(rev_a + 1).expect("rev fits i64"))
+        .bind("kb_int_a")
+        .execute(&harness.pool)
+        .await
+        .expect("bump revision");
+
+    let r3 = harness
+        .session
+        .invoke(
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD },
+                "exclude_injected": [
+                    { "entry_id": id_a, "revision": rev_a },
+                    { "entry_id": id_b, "revision": rev_b },
+                ],
+            }),
+        )
+        .await
+        .expect("round 3 assemble");
+    assert_eq!(
+        assemble_entry_pairs(&r3.payload),
+        vec![("kb_int_a".to_string(), Some(rev_a + 1))]
+    );
+
+    harness.host.shutdown().await.expect("host shuts down");
+    harness.peer_node.shutdown().await.expect("peer shuts down");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assemble_exclusion_unnegotiated_peer_rejects_declared_list_and_keeps_baseline() {
+    const WORLD: &str = "wld_excl_absent";
+    let _guard = network_test_guard().await;
+
+    let harness = start_exclusion_interop_harness(WORLD, false).await;
+    assert!(
+        !harness
+            .session
+            .negotiated_capabilities()
+            .iter()
+            .any(|c| c == "spoke-assemble-exclusion"),
+        "capability must not be negotiated when peer omits it"
+    );
+
+    harness
+        .session
+        .invoke(
+            "upsert",
+            serde_json::json!({
+                "knowledge_entries": [
+                    entry_fixture("kb_base_1", "Baseline", WORLD, "confirmed", None),
+                ],
+            }),
+        )
+        .await
+        .expect("seed entry");
+
+    // Non-empty exclude_injected without negotiation rejects with capability_missing.
+    match harness
+        .session
+        .invoke(
+            "assemble",
+            serde_json::json!({
+                "scope": { "scope_id": WORLD },
+                "exclude_injected": [{ "entry_id": "kb_base_1", "revision": 1 }],
+            }),
+        )
+        .await
+    {
+        Err(InvokeError::Wire(envelope)) => {
+            assert_eq!(
+                envelope.code, "capability_missing",
+                "expected capability_missing, got: {envelope:?}"
+            );
+        }
+        Ok(resp) => panic!(
+            "unnegotiated exclude_injected must reject, got {}",
+            resp.payload
+        ),
+        other => panic!("expected Wire(capability_missing), got {other:?}"),
+    }
+
+    // Plain assemble without exclude_injected still works.
+    let baseline = harness
+        .session
+        .invoke(
+            "assemble",
+            serde_json::json!({ "scope": { "scope_id": WORLD } }),
+        )
+        .await
+        .expect("baseline assemble succeeds without exclusion capability");
+    let ids: Vec<String> = assemble_entry_pairs(&baseline.payload)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec!["kb_base_1"]);
+
+    harness.host.shutdown().await.expect("host shuts down");
+    harness.peer_node.shutdown().await.expect("peer shuts down");
 }

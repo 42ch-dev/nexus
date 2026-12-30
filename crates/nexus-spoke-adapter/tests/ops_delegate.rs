@@ -11,17 +11,21 @@
 use std::num::NonZeroU64;
 
 use nexus_spoke_adapter::ops::{
-    apply_promote, assert_revision, build_assemble_packet, merge_extensions,
-    transition_finding_status, transition_status, validate_promote,
+    apply_promote, assert_revision, build_assemble_packet, build_assemble_packet_with_exclusion,
+    build_assemble_packet_with_input, merge_extensions, transition_finding_status,
+    transition_status, validate_promote,
 };
-use nexus_spoke_adapter::{ExtensionMap, SpokeResult};
+use nexus_spoke_adapter::{
+    select_assemble_survivors, AssembleCapabilities, AssembleExclusionPair,
+    AssembleExclusionPairEntryId, BuildAssemblePacketInput, ExtensionMap,
+    KnowledgeEntryForAssemble, SpokeRejectCode, SpokeResult,
+};
 use serde_json::{json, Map};
 use spoke_operations::{
     apply_promote_acceptance, assert_revision_match,
     build_assemble_packet as spoke_build_assemble_packet, merge_extension_maps,
     transition_finding_status as spoke_transition_finding_status,
-    transition_knowledge_entry_status, validate_promote_request, BuildAssemblePacketInput,
-    KnowledgeEntryForAssemble,
+    transition_knowledge_entry_status, validate_promote_request,
 };
 use spoke_schemas::knowledge_entry::{KnowledgeEntryBody, KnowledgeEntryCanonicalName};
 use spoke_schemas::{Finding, KnowledgeEntry, PromoteRequest};
@@ -298,6 +302,150 @@ fn build_assemble_packet_rejects_empty_packet_id() {
         "reject path must match spoke"
     );
     assert!(via_wrapper.is_reject());
+}
+
+fn exclusion_pair(id: &str, revision: u64) -> AssembleExclusionPair {
+    AssembleExclusionPair {
+        entry_id: AssembleExclusionPairEntryId::try_from(id).expect("non-empty entry_id"),
+        revision,
+    }
+}
+
+fn versioned_entry(id: &str, name: &str, revision: Option<u64>) -> KnowledgeEntryForAssemble {
+    KnowledgeEntryForAssemble::from_entry(KnowledgeEntry {
+        entry_id: id.into(),
+        canonical_name: KnowledgeEntryCanonicalName::try_from(name.to_owned()).unwrap(),
+        revision,
+        ..make_knowledge_entry()
+    })
+}
+
+#[test]
+fn build_assemble_packet_with_exclusion_dedups_and_reincludes_stale_rev() {
+    let entries = vec![
+        versioned_entry("kb_a", "Alpha", Some(1)),
+        versioned_entry("kb_b", "Beta", Some(3)),
+        versioned_entry("kb_c", "Gamma", Some(0)),
+    ];
+    let exclude = vec![
+        exclusion_pair("kb_a", 1), // exact match → excluded
+        exclusion_pair("kb_b", 2), // stale revision → re-included
+        exclusion_pair("kb_a", 1), // duplicate pair → harmless no-op
+    ];
+    let caps = AssembleCapabilities {
+        exclude_injected: true,
+        knowledge_view: false,
+    };
+
+    let via_wrapper =
+        build_assemble_packet_with_exclusion("pkt_excl", &entries, Some(&exclude), None, caps);
+    let direct = build_assemble_packet_with_input(BuildAssemblePacketInput {
+        packet_id: "pkt_excl",
+        knowledge_entries: &entries,
+        extensions: None,
+        max_entries: None,
+        cognition_selection: None,
+        current_view_policy: None,
+        exclude_injected: Some(&exclude),
+        knowledge_view: None,
+        section_catalogs: None,
+        capabilities: caps,
+    });
+
+    match (via_wrapper, direct) {
+        (SpokeResult::Ok(w), SpokeResult::Ok(d)) => {
+            let w_pairs: Vec<(&str, Option<u64>)> = w
+                .entries
+                .iter()
+                .map(|e| (e.entry_id.as_str(), e.revision))
+                .collect();
+            let d_pairs: Vec<(&str, Option<u64>)> = d
+                .entries
+                .iter()
+                .map(|e| (e.entry_id.as_str(), e.revision))
+                .collect();
+            assert_eq!(w_pairs, d_pairs);
+            assert_eq!(w_pairs, vec![("kb_b", Some(3)), ("kb_c", Some(0))]);
+        }
+        (w, d) => panic!("expected both Ok; wrapper={w:?} direct={d:?}"),
+    }
+}
+
+#[test]
+fn build_assemble_packet_with_exclusion_fails_closed_on_missing_revision() {
+    let entries = vec![versioned_entry("kb_unversioned", "NoRev", None)];
+    let caps = AssembleCapabilities {
+        exclude_injected: true,
+        knowledge_view: false,
+    };
+    let result = build_assemble_packet_with_exclusion("pkt_norev", &entries, None, None, caps);
+    match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+            let details = reject.details.expect("details present");
+            assert_eq!(details.get("field"), Some(&json!("revision")));
+            assert_eq!(
+                details.get("capability"),
+                Some(&json!("spoke-assemble-exclusion"))
+            );
+        }
+        SpokeResult::Ok(_) => panic!("missing revision must fail closed under exclude_injected"),
+    }
+}
+
+#[test]
+fn build_assemble_packet_with_exclusion_rejects_pairs_without_capability() {
+    let entries = vec![versioned_entry("kb_a", "Alpha", Some(1))];
+    let exclude = vec![exclusion_pair("kb_a", 1)];
+    let result = build_assemble_packet_with_exclusion(
+        "pkt_nocap",
+        &entries,
+        Some(&exclude),
+        None,
+        AssembleCapabilities::default(),
+    );
+    match result {
+        SpokeResult::Reject(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidPacketInput);
+            let details = reject.details.expect("details present");
+            assert_eq!(details.get("field"), Some(&json!("exclude_injected")));
+        }
+        SpokeResult::Ok(_) => panic!("non-empty exclude_injected without capability must reject"),
+    }
+}
+
+#[test]
+fn select_assemble_survivors_preserves_order_and_respects_capability_and_max() {
+    let entries = vec![
+        versioned_entry("kb_a", "Alpha", Some(1)),
+        versioned_entry("kb_b", "Beta", Some(2)),
+        versioned_entry("kb_c", "Gamma", None),
+    ];
+    let exclude = vec![exclusion_pair("kb_a", 1), exclusion_pair("kb_b", 99)];
+    let caps_on = AssembleCapabilities {
+        exclude_injected: true,
+        knowledge_view: false,
+    };
+
+    let survivors = select_assemble_survivors(&entries, Some(&exclude), Some(2), caps_on);
+    let ids: Vec<&str> = survivors
+        .iter()
+        .map(|e| e.entry().entry_id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["kb_b", "kb_c"]);
+
+    // With capability off, exclusion pairs are ignored.
+    let survivors_off = select_assemble_survivors(
+        &entries,
+        Some(&exclude),
+        Some(2),
+        AssembleCapabilities::default(),
+    );
+    let ids_off: Vec<&str> = survivors_off
+        .iter()
+        .map(|e| e.entry().entry_id.as_str())
+        .collect();
+    assert_eq!(ids_off, vec!["kb_a", "kb_b"]);
 }
 
 /// Reduce a `SpokeResult` to a comparable ok/reject tag without requiring `T:

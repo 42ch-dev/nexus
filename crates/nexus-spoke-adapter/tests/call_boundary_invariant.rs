@@ -44,6 +44,10 @@ static OPS_SRC: &str = include_str!("../src/ops.rs");
 /// checks.
 static EXTENSIONS_SRC: &str = include_str!("../src/extensions.rs");
 
+/// Source text of `src/narrative_module_packs.rs`, embedded at compile time
+/// for static checks.
+static NARRATIVE_MODULE_PACKS_SRC: &str = include_str!("../src/narrative_module_packs.rs");
+
 /// Needle prefix used by [`count_spoke_operations_calls`]; kept as a constant
 /// so the matcher and any future audit share one source of truth.
 const SPOKE_OPERATIONS_PREFIX: &str = "spoke_operations::";
@@ -248,6 +252,23 @@ fn assertion_1_ops_rs_has_no_control_flow_branching() {
     );
 }
 
+#[test]
+fn assertion_1b_narrative_module_packs_rs_has_no_control_flow_branching() {
+    let offenders: Vec<&str> = NARRATIVE_MODULE_PACKS_SRC
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .filter(|line| contains_control_flow_keyword_at_boundary(line))
+        .collect();
+
+    assert!(
+        offenders.is_empty(),
+        "src/narrative_module_packs.rs must stay a pure re-export/delegation \
+         surface with no control-flow branching (spec §7 call-boundary \
+         invariant). Found control-flow keyword(s) on these lines: {offenders:?}"
+    );
+}
+
 /// Assert invariant 2: `src/extensions.rs` calls no `spoke_operations`
 /// lifecycle function.
 ///
@@ -288,6 +309,11 @@ fn assertion_3_src_never_constructs_spoke_reject() {
     assert!(
         !EXTENSIONS_SRC.contains("SpokeReject {"),
         "src/extensions.rs must not construct SpokeReject {{ ... }} directly \
+         (spec §7 call-boundary invariant)."
+    );
+    assert!(
+        !NARRATIVE_MODULE_PACKS_SRC.contains("SpokeReject {"),
+        "src/narrative_module_packs.rs must not construct SpokeReject {{ ... }} directly \
          (spec §7 call-boundary invariant)."
     );
 }

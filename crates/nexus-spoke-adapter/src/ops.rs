@@ -13,9 +13,10 @@
 
 use spoke_operations::{
     apply_promote_acceptance, assert_revision_match, merge_extension_maps,
-    transition_knowledge_entry_status, validate_promote_request, BuildAssemblePacketInput,
-    ExtensionMap, KnowledgeEntryForAssemble, SpokeResult,
+    transition_knowledge_entry_status, validate_promote_request, AssembleCapabilities,
+    BuildAssemblePacketInput, ExtensionMap, KnowledgeEntryForAssemble, SpokeResult,
 };
+use spoke_schemas::ops::assemble_request::AssembleExclusionPair;
 use spoke_schemas::{AssemblePacket, Finding, KnowledgeEntry, PromoteRequest};
 
 /// Delegate to [`spoke_operations::validate_promote_request`].
@@ -98,6 +99,43 @@ pub fn build_assemble_packet(
         section_catalogs: None,
         capabilities: spoke_operations::AssembleCapabilities::default(),
     })
+}
+
+/// Delegate to [`spoke_operations::build_assemble_packet`] with exact
+/// `(entry_id, revision)` exclusion and explicit negotiated capabilities.
+///
+/// Pass-through only: validation, fail-closed revision checks, exact-pair
+/// exclusion, and `max_entries` truncation stay entirely inside
+/// `spoke_operations`.
+#[must_use]
+pub fn build_assemble_packet_with_exclusion(
+    packet_id: &str,
+    entries: &[KnowledgeEntryForAssemble],
+    exclude_injected: Option<&[AssembleExclusionPair]>,
+    max_entries: Option<usize>,
+    capabilities: AssembleCapabilities,
+) -> SpokeResult<AssemblePacket> {
+    spoke_operations::build_assemble_packet(BuildAssemblePacketInput {
+        packet_id,
+        knowledge_entries: entries,
+        extensions: None,
+        max_entries,
+        cognition_selection: None,
+        current_view_policy: None,
+        exclude_injected,
+        knowledge_view: None,
+        section_catalogs: None,
+        capabilities,
+    })
+}
+
+/// Delegate to [`spoke_operations::build_assemble_packet`] with the full
+/// [`BuildAssemblePacketInput`] carrier verbatim.
+#[must_use]
+pub fn build_assemble_packet_with_input(
+    input: BuildAssemblePacketInput<'_>,
+) -> SpokeResult<AssemblePacket> {
+    spoke_operations::build_assemble_packet(input)
 }
 
 /// Delegate to [`spoke_operations::merge_extension_maps`].

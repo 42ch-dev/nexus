@@ -29,6 +29,7 @@ pub mod fork_port;
 pub mod host_manifest_port;
 pub mod knowledge_entry_port;
 pub mod knowledge_entry_stub;
+pub mod knowledge_view_port;
 pub mod mca_read;
 pub mod mind_state;
 pub mod narrative_read;
@@ -451,6 +452,8 @@ mod tests {
         fn accepts_rule_query_port(_: &dyn crate::RuleQueryPort) {}
         fn accepts_host_manifest_port(_: &dyn crate::HostManifestPort) {}
         fn accepts_fork_timeline_port(_: &dyn crate::ForkTimelineQueryPort) {}
+        fn accepts_knowledge_view_port(_: &dyn crate::KnowledgeViewPort) {}
+        fn accepts_knowledge_hydration_port(_: &dyn crate::KnowledgeHydrationPort) {}
 
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
@@ -470,10 +473,14 @@ mod tests {
         accepts_finding_port(&adapter);
         accepts_rule_query_port(&adapter);
         accepts_host_manifest_port(&adapter);
+        accepts_knowledge_view_port(&adapter);
+        accepts_knowledge_hydration_port(&adapter);
 
         accepts_rule_query_port(&host);
         accepts_host_manifest_port(&host);
         accepts_fork_timeline_port(&host);
+        accepts_knowledge_view_port(&host);
+        accepts_knowledge_hydration_port(&host);
     }
 
     /// Any well-formed selection: the trait-upcast proof never reads through it.

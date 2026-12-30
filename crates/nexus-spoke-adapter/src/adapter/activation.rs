@@ -573,10 +573,41 @@ pub fn apply_activation_with_hops(
     edges: &[HopEdge],
     hop: &HopConfig,
 ) -> ActivationResult {
+    apply_activation_with_hops_and_exclusions(
+        entries,
+        scan_text,
+        constant_seed_ids,
+        edges,
+        hop,
+        &[],
+    )
+}
+
+/// Apply lore activation and relation-hop expansion while keeping
+/// `excluded_ids` traversal-only.
+///
+/// Primary classification runs over the full `entries` slice so an excluded
+/// primary-fired or `constant` entry still seeds relation hops (and neutral
+/// entries still never seed). During BFS, excluded neighbors act as
+/// zero-cost traversal relays so updated entries beyond them remain reachable
+/// up to `hop.max_hops`. Before returning, excluded entries are omitted from
+/// `matched`, `unmatched`, and `trace`, and they are never counted in
+/// `budget.primary_tokens_est` or `budget.hop_tokens_est`.
+#[must_use]
+pub fn apply_activation_with_hops_and_exclusions(
+    entries: &[KnowledgeEntryRecord],
+    scan_text: &str,
+    constant_seed_ids: &[String],
+    edges: &[HopEdge],
+    hop: &HopConfig,
+    excluded_ids: &[String],
+) -> ActivationResult {
+    let excluded: HashSet<&str> = excluded_ids.iter().map(String::as_str).collect();
     let mut primary = run_primary_pass(entries, scan_text, constant_seed_ids);
     let primary_tokens_est: usize = primary
         .matched
         .iter()
+        .filter(|(entry, _)| !excluded.contains(entry.entry_id.as_str()))
         .map(|(entry, _)| estimate_tokens(entry))
         .sum();
     let mut hop_tokens_est: usize = 0;
@@ -598,7 +629,14 @@ pub fn apply_activation_with_hops(
             .iter()
             .map(|(entry, _)| entry.entry_id.clone())
             .collect();
-        let expanded = expand_relation_hops(&primary.seed_ids, &pre_visited, &pool, edges, &config);
+        let expanded = expand_relation_hops_with_exclusions(
+            &primary.seed_ids,
+            &pre_visited,
+            &pool,
+            edges,
+            &config,
+            &excluded,
+        );
         hop_tokens_est = expanded.tokens_consumed;
 
         let pulled_ids: HashSet<String> = expanded
@@ -621,6 +659,18 @@ pub fn apply_activation_with_hops(
                 (entry, sort_key)
             }));
         primary.trace.extend(expanded.hop_trace);
+    }
+
+    if !excluded.is_empty() {
+        primary
+            .matched
+            .retain(|(entry, _)| !excluded.contains(entry.entry_id.as_str()));
+        primary
+            .unmatched
+            .retain(|entry| !excluded.contains(entry.entry_id.as_str()));
+        primary
+            .trace
+            .retain(|row| !excluded.contains(row.entry_id.as_str()));
     }
 
     sort_matched(&mut primary.matched);
@@ -684,6 +734,24 @@ pub fn expand_relation_hops(
     edges: &[HopEdge],
     config: &HopConfig,
 ) -> HopExpandResult {
+    expand_relation_hops_with_exclusions(
+        seeds,
+        pre_visited,
+        entry_pool,
+        edges,
+        config,
+        &HashSet::new(),
+    )
+}
+
+fn expand_relation_hops_with_exclusions(
+    seeds: &[String],
+    pre_visited: &[String],
+    entry_pool: &HashMap<String, KnowledgeEntryRecord>,
+    edges: &[HopEdge],
+    config: &HopConfig,
+    excluded: &HashSet<&str>,
+) -> HopExpandResult {
     let mut adjacency: HashMap<&str, Vec<&HopEdge>> = HashMap::new();
     for edge in edges {
         adjacency
@@ -718,6 +786,13 @@ pub fn expand_relation_hops(
                 let Some(entry) = entry_pool.get(neighbor_id) else {
                     continue;
                 };
+                if excluded.contains(neighbor_id.as_str()) {
+                    // Traversal-only relay: never billed, pulled, or traced,
+                    // yet still advances the frontier so deeper surviving nodes
+                    // remain reachable.
+                    next_level.push(neighbor_id.clone());
+                    continue;
+                }
                 let estimate = estimate_tokens(entry);
                 if estimate > remaining {
                     continue;
@@ -2702,5 +2777,175 @@ mod tests {
                 entry.entry_id
             );
         }
+    }
+
+    #[test]
+    fn test_apply_activation_with_hops_and_exclusions_excluded_seed_still_reaches_neighbor() {
+        let huge_summary = "x".repeat(200); // 50 tokens > cap 10
+        let entries = vec![
+            entry_with_activation(
+                "kb_a",
+                "Harbor",
+                &huge_summary,
+                Some(activation_primary(&["king"], "and_any")),
+            ),
+            entry_with_activation(
+                "kb_b",
+                "Dawn Dock",
+                "Ok", // 0 tokens so both primary and hop spend stay 0
+                Some(activation_primary(&["dragon"], "and_any")),
+            ),
+        ];
+        let edges = vec![edge("kb_a", "kb_b", "located_in")];
+        let excluded = vec!["kb_a".to_string()];
+        let hop = HopConfig {
+            max_hops: 2,
+            max_hop_tokens: Some(10),
+        };
+        let result = apply_activation_with_hops_and_exclusions(
+            &entries,
+            "The king ruled.",
+            &[],
+            &edges,
+            &hop,
+            &excluded,
+        );
+
+        assert_eq!(matched_ids(&result), ["kb_b"]);
+        assert_eq!(result.unmatched, []);
+        assert!(
+            !result.trace.iter().any(|t| t.entry_id == "kb_a"),
+            "excluded seed must be omitted from trace"
+        );
+        let b_hop = result
+            .trace
+            .iter()
+            .find(|t| t.entry_id == "kb_b" && t.accepted)
+            .expect("surviving 1-hop neighbor trace");
+        assert_eq!(b_hop.hop_depth, Some(1));
+        assert_eq!(b_hop.hop_origin_entry_id.as_deref(), Some("kb_a"));
+        assert_eq!(
+            result.budget,
+            Some(ActivationBudget {
+                primary_tokens_est: 0,
+                hop_tokens_est: 0,
+                cap: Some(10),
+                remaining: Some(10),
+            })
+        );
+    }
+
+    #[test]
+    fn test_apply_activation_with_hops_and_exclusions_relays_through_excluded_node() {
+        let huge_summary = "y".repeat(200); // 50 tokens > cap 10
+        let entries = vec![
+            entry_with_activation(
+                "kb_a",
+                "Harbor",
+                "Gate", // 1 token
+                Some(activation_primary(&["king"], "and_any")),
+            ),
+            entry_with_activation(
+                "kb_b",
+                "Dawn Dock",
+                &huge_summary,
+                Some(activation_primary(&["dragon"], "and_any")),
+            ),
+            entry_with_activation(
+                "kb_c",
+                "Harbor Guild",
+                "Dockyard", // 2 tokens
+                Some(activation_primary(&["elf"], "and_any")),
+            ),
+        ];
+        let edges = vec![
+            edge("kb_a", "kb_b", "located_in"),
+            edge("kb_b", "kb_c", "member_of"),
+        ];
+        let excluded = vec!["kb_b".to_string()];
+        let hop = HopConfig {
+            max_hops: 2,
+            max_hop_tokens: Some(10),
+        };
+        let result = apply_activation_with_hops_and_exclusions(
+            &entries,
+            "The king ruled.",
+            &[],
+            &edges,
+            &hop,
+            &excluded,
+        );
+
+        assert_eq!(matched_ids(&result), ["kb_a", "kb_c"]);
+        assert_eq!(result.unmatched, []);
+        assert!(
+            !result.matched.iter().any(|e| e.entry_id == "kb_b"),
+            "excluded relay must not appear in matched"
+        );
+        assert!(
+            !result.unmatched.iter().any(|e| e.entry_id == "kb_b"),
+            "excluded relay must not appear in unmatched"
+        );
+        assert!(
+            !result.trace.iter().any(|t| t.entry_id == "kb_b"),
+            "excluded relay must not appear in trace"
+        );
+        let c_hop = result
+            .trace
+            .iter()
+            .find(|t| t.entry_id == "kb_c" && t.accepted)
+            .expect("surviving 2-hop target trace");
+        assert_eq!(c_hop.hop_depth, Some(2));
+        assert_eq!(c_hop.hop_origin_entry_id.as_deref(), Some("kb_b"));
+        assert_eq!(
+            result.budget,
+            Some(ActivationBudget {
+                primary_tokens_est: 1,
+                hop_tokens_est: 2,
+                cap: Some(10),
+                remaining: Some(7),
+            })
+        );
+    }
+
+    #[test]
+    fn test_apply_activation_with_hops_and_exclusions_excluded_neutral_does_not_seed() {
+        let entries = vec![
+            entry_with_activation("kb_n", "Neutral Entry", "No modules.", None),
+            entry_with_activation(
+                "kb_u",
+                "Unrelated",
+                "Hidden lore.",
+                Some(activation_primary(&["dragon"], "and_any")),
+            ),
+        ];
+        let edges = vec![edge("kb_n", "kb_u", "related_to")];
+        let excluded = vec!["kb_n".to_string()];
+        let result = apply_activation_with_hops_and_exclusions(
+            &entries,
+            "Any text.",
+            &[],
+            &edges,
+            &HopConfig::default(),
+            &excluded,
+        );
+
+        assert_eq!(result.matched, []);
+        assert_eq!(
+            result
+                .unmatched
+                .iter()
+                .map(|e| e.entry_id.as_str())
+                .collect::<Vec<_>>(),
+            ["kb_u"]
+        );
+        assert!(
+            !result.trace.iter().any(|t| t.entry_id == "kb_n"),
+            "excluded neutral entry must be omitted from trace"
+        );
+        assert!(
+            result.trace.iter().all(|t| t.hop_depth.is_none()),
+            "excluded neutral entry must never seed a hop"
+        );
     }
 }

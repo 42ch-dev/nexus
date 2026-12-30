@@ -57,6 +57,11 @@ pub mod extensions;
 // `ResolvedExtractionPort` + `extract_candidates` around upstream
 // `orchestrate_extract`. No orchestration/core import; no persistence.
 pub mod extraction;
+/// Narrative Module Pack & `OpenLoop` pure validators (SPOKE 0.20.2).
+///
+/// Strictly independent from DF-77 [`pack`] (lore bundle JSON transport
+/// envelope) — see the [module-level documentation](narrative_module_packs).
+pub mod narrative_module_packs;
 pub mod ops;
 
 /// The HostCapabilityManifest single builder SSOT (DF-72 N-C0, §4.1).
@@ -86,6 +91,7 @@ pub use adapter::NexusAdapter;
 pub use adapter::host_manifest_port::ObservedPeerHost;
 
 pub use adapter::knowledge_entry_port::is_world_conflict_reject;
+pub use adapter::knowledge_view_port::build_section_catalog;
 
 #[cfg(feature = "compute")]
 pub use adapter::computable_port::is_module_identity_missing_reject;
@@ -99,23 +105,38 @@ pub use spoke_operations::{
     filter_timeline_events_by_moment_scale, order_timeline_events_by_ids,
     order_timeline_events_by_precedes, OrderTimelineEventsByPrecedesOptions,
 };
+pub use spoke_operations::{
+    knowledge_entry_to_assemble_entry, select_assemble_survivors, AssembleCapabilities,
+    BuildAssemblePacketInput, KnowledgeEntryForAssemble,
+};
 pub use spoke_operations::{ExtensionMap, SpokeReject, SpokeRejectCode, SpokeResult};
 pub use spoke_schemas;
+pub use spoke_schemas::ops::assemble_request::{
+    AssembleExclusionPair, AssembleExclusionPairEntryId,
+};
 pub use spoke_schemas::{
     AssemblePacket, AssembleRequest, AssembleResponse, CheckRequest, CheckResponse, ComputeRequest,
     ComputeResponse, ExtractRequest, ExtractResponse, Finding, HostCapabilityManifest,
-    KnowledgeEntry, ProjectRequest, ProjectResponse, PromoteRequest, PromoteResponse,
-    RelateRequest, RelateResponse, Relation, Rule, Scope, SourceAnchor, TimelineEvent,
-    UpsertRequest, UpsertResponse,
+    HydrationHandle, KnowledgeEntry, KnowledgeHydrateRequest, KnowledgeHydrateResponse,
+    KnowledgeHydrateSpan, KnowledgeViewEntry, KnowledgeViewEntryLayer, KnowledgeViewLayer,
+    KnowledgeViewRequest, Principal, ProjectRequest, ProjectResponse, PromoteRequest,
+    PromoteResponse, RelateRequest, RelateResponse, Relation, Rule, Scope, SourceAnchor,
+    TimelineEvent, UpsertRequest, UpsertResponse,
 };
 
 pub use spoke_operations::{
-    orchestrate_assemble, orchestrate_check, orchestrate_compute, orchestrate_fork_assemble,
+    hydrate_knowledge, orchestrate_assemble, orchestrate_assemble_with_view, orchestrate_check,
+    orchestrate_compute, orchestrate_fork_assemble, orchestrate_fork_assemble_with_view,
     orchestrate_fork_check, orchestrate_project, orchestrate_promote, orchestrate_relate,
-    orchestrate_upsert, BaselineAdapter, BaselinePorts, CheckRunInput, ComputableAdapter,
-    ComputablePort, ComputablePorts, FindingPort, ForkAdapter, ForkPorts, ForkTimelineQueryPort,
-    FullAdapter, FullPorts, HostManifestPort, KnowledgeEntryPort, KnowledgeQueryPort, RelationPort,
-    RuleQueryPort, ScopeQueryPort,
+    orchestrate_upsert, project_knowledge_view_entry, validate_knowledge_hydration_request,
+    validate_knowledge_view_layers, validate_knowledge_view_request, BaselineAdapter,
+    BaselinePorts, CheckRunInput, ComputableAdapter, ComputablePort, ComputablePorts, FindingPort,
+    ForkAdapter, ForkPorts, ForkTimelineQueryPort, FullAdapter, FullPorts, HostManifestPort,
+    KnowledgeEntryPort, KnowledgeHydrationPort, KnowledgeHydrationPorts, KnowledgeQueryPort,
+    KnowledgeViewPort, KnowledgeViewPorts, KnowledgeViewSection, KnowledgeViewSectionByteRange,
+    KnowledgeViewSectionCatalog, KnowledgeViewSectionDigest, RelationPort, RuleQueryPort,
+    ScopeQueryPort, ValidatedKnowledgeViewRequest, KNOWLEDGE_VIEW_CAPABILITY,
+    MAX_HYDRATION_HANDLES,
 };
 
 pub use spoke_operations::{
