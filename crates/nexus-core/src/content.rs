@@ -2140,12 +2140,12 @@ mod tests {
                 fsync_write_atomic_reported(target_for_task, "new bytes".to_string(), false).await
             });
 
-            acquired_rx.await.expect("the write future acquired its lock");
+            acquired_rx
+                .await
+                .expect("the write future acquired its lock");
             let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
             std::thread::spawn(move || {
-                let _ = entered_tx.send(
-                    entered.recv_timeout(std::time::Duration::from_secs(10)),
-                );
+                let _ = entered_tx.send(entered.recv_timeout(std::time::Duration::from_secs(10)));
             });
             entered_rx
                 .await
