@@ -98,10 +98,6 @@ export interface ProviderEventBatch {
   has_more: boolean;
   gap?: CoreStreamGap;
 }
-/**
- * This interface was referenced by `ProviderEventBatch`'s JSON-Schema
- * via the `definition` "CoreStreamGap".
- */
 export interface CoreStreamGap {
   reason: "lagging" | "oversized" | "history_unavailable" | "interrupted";
   operation_id: string | null;

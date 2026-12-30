@@ -27,7 +27,11 @@ export interface Creator {
   /**
    * Creator status
    */
-  status: "active" | "archived" | "locked";
+  status:
+    /**
+     * Creator status (data-model-v1.md §5.2)
+     */
+    "active" | "archived" | "locked";
   /**
    * Whether this is a platform-hosted creator
    */
@@ -39,7 +43,11 @@ export interface Creator {
   /**
    * How this creator was registered
    */
-  registration_source: "cli" | "web_agent" | "platform";
+  registration_source:
+    /**
+     * How creator was registered (data-model-v1.md §5.2)
+     */
+    "cli" | "web_agent" | "platform";
   /**
    * Optional creator persona summary
    */

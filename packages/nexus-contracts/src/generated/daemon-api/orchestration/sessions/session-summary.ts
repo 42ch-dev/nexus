@@ -17,10 +17,13 @@ export interface SessionSummary {
    * Stable reason for terminal/uncertain outcomes (e.g. unconfirmed cancel cleanup).
    */
   failure_reason?: string;
+  /**
+   * Shared recovery/legal-action projection (A2/A7).
+   */
   execution?: NexusExecutionProjection;
 }
 /**
- * Shared recovery/legal-action projection (A2/A7).
+ * Shared durable execution projection (A2/A7): recovery class, current human wait, stable reason code and the legal operator actions. Present for schedules without a run (version/revision null, class from policy).
  */
 export interface NexusExecutionProjection {
   /**

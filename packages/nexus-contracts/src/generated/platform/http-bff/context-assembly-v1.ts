@@ -12,9 +12,6 @@ export interface ContextAssemblyV1 {
 }
 /**
  * Request shape for deferred direct platform cloud context assembly. CLI may use this shape when platform cloud assembly becomes available; V1.26 shipped context assembly is local-only and does not send this request to a daemon context-assemble Local API endpoint.
- *
- * This interface was referenced by `ContextAssemblyV1`'s JSON-Schema
- * via the `definition` "ContextAssembleRequestV1".
  */
 export interface ContextAssembleRequestV1 {
   /**
@@ -93,9 +90,6 @@ export interface ContextAssembleRequestV1 {
 }
 /**
  * Response shape for deferred direct platform cloud context assembly. Shipped V1.26 local assembly paths run in-process and do not receive this response from a daemon context-assemble Local API endpoint.
- *
- * This interface was referenced by `ContextAssemblyV1`'s JSON-Schema
- * via the `definition` "ContextAssembleResponseV1".
  */
 export interface ContextAssembleResponseV1 {
   /**

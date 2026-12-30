@@ -12,10 +12,13 @@ export interface WorldForkResponse {
    * Schema version as integer (e.g., 1)
    */
   schema_version: number;
+  /**
+   * Persisted fork branch metadata
+   */
   fork_branch: NexusForkBranch;
 }
 /**
- * Persisted fork branch metadata
+ * ForkBranch - describes a world branch forked from a parent world at a specific event. Aligned with data-model-v1.md §5.7.
  */
 export interface NexusForkBranch {
   /**
@@ -45,11 +48,19 @@ export interface NexusForkBranch {
   /**
    * ForkBranch status
    */
-  status: "active" | "archived";
+  status:
+    /**
+     * Fork branch status (data-model-v1.md §5.7)
+     */
+    "active" | "archived";
   /**
    * ForkBranch verification status
    */
-  verification_status: "unverified" | "requested" | "verified" | "rejected";
+  verification_status:
+    /**
+     * Fork branch verification status (data-model-v1.md §5.7)
+     */
+    "unverified" | "requested" | "verified" | "rejected";
   /**
    * Creator who initiated the fork
    */

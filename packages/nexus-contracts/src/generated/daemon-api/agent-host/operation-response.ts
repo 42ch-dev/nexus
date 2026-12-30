@@ -11,10 +11,13 @@ export interface OperationResponse {
   operation_id: string;
   session_id: string;
   status: string;
+  /**
+   * Initial capture observation for Character prompts; omitted on legacy/Creator operations.
+   */
   capture?: NexusCharacterRunCaptureOutcome;
 }
 /**
- * Initial capture observation for Character prompts; omitted on legacy/Creator operations.
+ * Terminal or initial capture observation for a Character Host operation. Required nullable members avoid ambiguous absence on the wire.
  */
 export interface NexusCharacterRunCaptureOutcome {
   status: "disabled" | "pending" | "captured" | "skipped" | "failed";

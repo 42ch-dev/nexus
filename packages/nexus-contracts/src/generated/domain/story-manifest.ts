@@ -27,11 +27,19 @@ export interface StoryManifest {
   /**
    * Manifest type
    */
-  manifest_type: "chapter" | "arc" | "story" | "excerpt";
+  manifest_type:
+    /**
+     * Story manifest type (data-model-v1.md §5.9)
+     */
+    "chapter" | "arc" | "story" | "excerpt";
   /**
    * Manifest status
    */
-  status: "summary_ready" | "staged_for_publish" | "published" | "archived";
+  status:
+    /**
+     * Story manifest status (data-model-v1.md §5.9)
+     */
+    "summary_ready" | "staged_for_publish" | "published" | "archived";
   /**
    * Story title
    */
@@ -51,7 +59,11 @@ export interface StoryManifest {
   /**
    * Manuscript storage location
    */
-  manuscript_storage?: "none" | "local_workspace" | "platform_sandbox";
+  manuscript_storage?:
+    /**
+     * Manuscript storage location (data-model-v1.md §5.9)
+     */
+    "none" | "local_workspace" | "platform_sandbox";
   /**
    * Local workspace path (when manuscript_storage=local_workspace)
    */

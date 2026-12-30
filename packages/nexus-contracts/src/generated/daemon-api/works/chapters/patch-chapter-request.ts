@@ -5,7 +5,7 @@
  */
 
 /**
- * Status transition. Only `not_started -> outlined` is allowed automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
+ * Lifecycle status of a work chapter (V1.65 P0).
  */
 export type NexusChapterStatus = "not_started" | "outlined" | "draft" | "finalized" | "published";
 
@@ -29,6 +29,9 @@ export interface PatchChapterRequest {
    * Volume the chapter belongs to. Must preserve (work_id, volume, chapter) uniqueness.
    */
   volume?: number;
+  /**
+   * Status transition. Only `not_started -> outlined` is allowed automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
+   */
   status?: NexusChapterStatus;
   /**
    * Must be true for any non-automatic status transition, or when mutating the structure (slug, word counts, volume, status) of a finalized chapter.

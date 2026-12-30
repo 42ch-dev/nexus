@@ -25,10 +25,6 @@ export interface StaleFindingsResponse {
    */
   findings: StaleFindingEntry[];
 }
-/**
- * This interface was referenced by `StaleFindingsResponse`'s JSON-Schema
- * via the `definition` "StaleFindingEntry".
- */
 export interface StaleFindingEntry {
   finding_id: string;
   work_id: string;

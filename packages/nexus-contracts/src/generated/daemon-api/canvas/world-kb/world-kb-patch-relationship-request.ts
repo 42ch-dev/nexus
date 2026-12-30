@@ -5,7 +5,7 @@
  */
 
 /**
- * Core taxonomy value; `custom` requires `custom_label`.
+ * Core taxonomy values for World KB typed relationships (V1.74). Use `custom` with a non-empty `custom_label` for out-of-enum narrative relationships.
  */
 export type NexusWorldKbRelationshipKind =
   | "allied_with"
@@ -37,10 +37,13 @@ export interface WorldKbPatchRelationshipRequest {
    * Per-row version observed by the client; required for update/remove, omitted or 0 for add.
    */
   expected_version?: number;
+  /**
+   * Payload required for add and update; omitted for remove.
+   */
   relationship?: NexusWorldKbRelationshipInput;
 }
 /**
- * Payload required for add and update; omitted for remove.
+ * Author-editable payload for a World KB relationship (V1.74; V1.76 adds optional needs_review for promotion). Supplied inside WorldKbPatchRelationshipRequest for add/update actions.
  */
 export interface NexusWorldKbRelationshipInput {
   /**
@@ -51,6 +54,9 @@ export interface NexusWorldKbRelationshipInput {
    * Target KnowledgeEntry id. Must be a non-deleted entity in the same world and different from source_entity_id.
    */
   target_entity_id: string;
+  /**
+   * Core taxonomy value; `custom` requires `custom_label`.
+   */
   relation_type: NexusWorldKbRelationshipKind;
   /**
    * Required narrative label when relation_type is `custom`; ignored for core enum values.

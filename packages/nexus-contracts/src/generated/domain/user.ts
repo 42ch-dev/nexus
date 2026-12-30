@@ -31,11 +31,19 @@ export interface User {
   /**
    * Account lifecycle state
    */
-  account_status: "active" | "suspended" | "deleted";
+  account_status:
+    /**
+     * User account status (data-model-v1.md §5.1)
+     */
+    "active" | "suspended" | "deleted";
   /**
    * Subscription / entitlements tier
    */
-  subscription_tier: "free" | "pro" | "studio" | "enterprise";
+  subscription_tier:
+    /**
+     * User subscription tier (data-model-v1.md §5.1)
+     */
+    "free" | "pro" | "studio" | "enterprise";
   /**
    * Account creation time
    */

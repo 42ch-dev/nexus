@@ -27,11 +27,19 @@ export interface WorldMembership {
   /**
    * Membership role
    */
-  role: "owner" | "maintainer" | "collaborator" | "official_creator";
+  role:
+    /**
+     * Membership role (data-model-v1.md §5.4)
+     */
+    "owner" | "maintainer" | "collaborator" | "official_creator";
   /**
    * Membership status
    */
-  membership_status: "active" | "invited" | "suspended" | "removed";
+  membership_status:
+    /**
+     * Membership status (data-model-v1.md §5.4)
+     */
+    "active" | "invited" | "suspended" | "removed";
   /**
    * ISO 8601 / RFC 3339 UTC datetime string
    */

@@ -5,7 +5,7 @@
  */
 
 /**
- * Core taxonomy value; `custom` requires `custom_label`.
+ * Core taxonomy values for World KB typed relationships (V1.74). Use `custom` with a non-empty `custom_label` for out-of-enum narrative relationships.
  */
 export type NexusWorldKbRelationshipKind =
   | "allied_with"
@@ -33,6 +33,9 @@ export interface WorldKbRelationshipInput {
    * Target KnowledgeEntry id. Must be a non-deleted entity in the same world and different from source_entity_id.
    */
   target_entity_id: string;
+  /**
+   * Core taxonomy value; `custom` requires `custom_label`.
+   */
   relation_type: NexusWorldKbRelationshipKind;
   /**
    * Required narrative label when relation_type is `custom`; ignored for core enum values.

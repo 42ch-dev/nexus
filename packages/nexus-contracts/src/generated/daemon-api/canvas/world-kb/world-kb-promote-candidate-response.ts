@@ -8,6 +8,9 @@
  * Success response for POST /v1/daemon/worlds/{world_id}/kb/promote-candidate (V1.73). `entity` is the resulting (or null for reject) KnowledgeEntry; `job` is the updated extract-job projection; `version` is the new per-row version.
  */
 export interface WorldKbPromoteCandidateResponse {
+  /**
+   * Resulting confirmed/merged KnowledgeEntry. Omitted for reject.
+   */
   entity?: NexusWorldKbEntityProjection;
   job: NexusWorldKbExtractJobProjection;
   /**
@@ -20,7 +23,7 @@ export interface WorldKbPromoteCandidateResponse {
   };
 }
 /**
- * Resulting confirmed/merged KnowledgeEntry. Omitted for reject.
+ * Flat wire projection of a World KB KnowledgeEntry entity for canvas graph + inspector surfaces (V1.73). `version` maps to the SQLite per-row OCC column (kb_key_blocks.revision, NULL-normalized to 0).
  */
 export interface NexusWorldKbEntityProjection {
   /**
@@ -43,6 +46,9 @@ export interface NexusWorldKbEntityProjection {
    * Entity content type (entity-scope-model §5.1.1).
    */
   block_type:
+    /**
+     * KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
+     */
     | "character"
     | "ability"
     | "scene"

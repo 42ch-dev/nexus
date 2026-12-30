@@ -31,10 +31,6 @@ export interface PackImportRequest {
    */
   review_import?: string;
 }
-/**
- * This interface was referenced by `PackImportRequest`'s JSON-Schema
- * via the `definition` "holder_mapping".
- */
 export interface HolderMapping {
   /**
    * The foreign holder id exactly as the pack carries it. Matched by exact key only; equality with a local hld_ digest adopts nothing.

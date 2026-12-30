@@ -39,11 +39,19 @@ export interface Bundle {
   /**
    * world_sync | memory_sync | publish_metadata
    */
-  bundle_type: "world_sync" | "memory_sync" | "publish_metadata";
+  bundle_type:
+    /**
+     * DeltaBundle type (data-model-v1.md §5.11)
+     */
+    "world_sync" | "memory_sync" | "publish_metadata";
   /**
    * Optional but recommended: manuscript phase for downstream gate validation
    */
-  manuscript_phase?: "brainstorm" | "draft" | "review" | "finalize" | "published";
+  manuscript_phase?:
+    /**
+     * Manuscript lifecycle phase (data-model-v1.md §7, §5.9B)
+     */
+    "brainstorm" | "draft" | "review" | "finalize" | "published";
   /**
    * Whether this execution requires manuscript output
    */
@@ -122,11 +130,19 @@ export interface NexusDelta {
   /**
    * Target aggregate type for this delta
    */
-  delta_type: "world" | "key_block" | "timeline_event" | "fork_branch" | "memory_item" | "story_manifest";
+  delta_type:
+    /**
+     * Delta target aggregate type (data-model-v1.md §5.12)
+     */
+    "world" | "key_block" | "timeline_event" | "fork_branch" | "memory_item" | "story_manifest";
   /**
    * Operation to apply
    */
-  operation: "create" | "update" | "upsert" | "delete" | "append";
+  operation:
+    /**
+     * Delta operation (data-model-v1.md §5.12)
+     */
+    "create" | "update" | "upsert" | "delete" | "append";
   /**
    * Sub-type (e.g., 'character' when delta_type='key_block')
    */
@@ -141,6 +157,9 @@ export interface NexusDelta {
   payload: {
     [k: string]: unknown | undefined;
   };
+  /**
+   * Optional source anchor for provenance
+   */
   source_anchor?: NexusSourceAnchor;
   /**
    * Local timestamp of this delta (RFC 3339 UTC)
@@ -148,7 +167,7 @@ export interface NexusDelta {
   local_timestamp: string;
 }
 /**
- * Optional source anchor for provenance
+ * Value object for referencing platform Story summary entities without uploading full text. Aligned with data-model-v1.md §6.1.
  */
 export interface NexusSourceAnchor {
   /**

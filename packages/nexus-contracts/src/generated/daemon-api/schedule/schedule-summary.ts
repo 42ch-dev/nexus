@@ -32,6 +32,9 @@ export interface ScheduleSummary {
    * The owned run session ID, when the schedule has been admitted (A3).
    */
   current_session_id?: string;
+  /**
+   * Shared recovery/legal-action projection (A2/A7).
+   */
   execution?: NexusExecutionProjection;
   /**
    * Human-readable label.
@@ -51,7 +54,7 @@ export interface ScheduleSummary {
   updated_at: string;
 }
 /**
- * Shared recovery/legal-action projection (A2/A7).
+ * Shared durable execution projection (A2/A7): recovery class, current human wait, stable reason code and the legal operator actions. Present for schedules without a run (version/revision null, class from policy).
  */
 export interface NexusExecutionProjection {
   /**

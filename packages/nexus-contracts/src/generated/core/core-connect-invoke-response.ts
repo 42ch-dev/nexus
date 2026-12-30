@@ -32,10 +32,13 @@ export interface ConnectInvokeFailure {
    * Null on failure.
    */
   result: null;
+  /**
+   * Wire error envelope; non-null exactly when result is null.
+   */
   error: NexusCoreError;
 }
 /**
- * Wire error envelope; non-null exactly when result is null.
+ * Wire error envelope for nexus-core / native / service adapters (NexusApiError-compatible categories).
  */
 export interface NexusCoreError {
   /**
