@@ -2046,12 +2046,10 @@ pub async fn list_source_anchor_jsons(
         return Ok(Vec::new());
     }
     let ids_json = serde_json::to_string(key_block_ids).unwrap_or_default();
-    let rows = sqlx::query_scalar::<_, String>(
-        "SELECT source_anchor_json FROM kb_source_anchors \
-         WHERE key_block_id IN (SELECT value FROM json_each(?)) \
-         ORDER BY key_block_id, anchor_ordinal",
+    let rows = sqlx::query_scalar!(
+        "SELECT source_anchor_json FROM kb_source_anchors WHERE key_block_id IN (SELECT value FROM json_each(?)) ORDER BY key_block_id, anchor_ordinal",
+        ids_json,
     )
-    .bind(ids_json)
     .fetch_all(pool)
     .await
     .map_err(LocalDbError::from)?;

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE works SET runtime_lock_acquired_at = ?, updated_at = ? WHERE work_id = ? AND creator_id = ? AND runtime_lock_holder = ? AND runtime_lock_acquired_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "c2b9270b4e17b4ff7bdad2f657e6883bc35fb45408f6ed9c643c805df674b0f2"
+}

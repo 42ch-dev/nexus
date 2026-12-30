@@ -179,16 +179,16 @@ def enclosing_symbol(masked, idx):
 
 
 def split_top_level(expr):
-    """Comma-separated non-empty items of `expr` at paren depth 0."""
+    """Comma-separated non-empty items of `expr` at paren/brace depth 0."""
     parts, depth, buf = [], 0, []
     for ch in expr:
         if depth == 0 and ch == ",":
             parts.append("".join(buf))
             buf = []
             continue
-        if ch == "(":
+        if ch in "({":
             depth += 1
-        elif ch == ")":
+        elif ch in ")}":
             depth -= 1
         buf.append(ch)
     parts.append("".join(buf))
@@ -464,6 +464,10 @@ def add_use_item(part, bare_names, crate_aliases, state):
 def parse_sqlx_use(item, bare_names, crate_aliases, state):
     """Collect query symbols, crate aliases and globs from a `use` path."""
     path = compact_use(item).lstrip(":")
+    if path.startswith("{") and path.endswith("}"):
+        for part in split_top_level(path[1:-1]):
+            parse_sqlx_use(part.strip(), bare_names, crate_aliases, state)
+        return
     if path.startswith("sqlx "):
         alias = path[5:].strip()
         if alias.startswith("as ") and IDENT_RE.match(alias[3:].strip()):

@@ -313,22 +313,20 @@ pub async fn fence_runtime_lock(
     holder: &str,
 ) -> Result<bool, LocalDbError> {
     let now = chrono::Utc::now().to_rfc3339();
-    // SAFETY: Dynamic SQL required for conditional lock fence.
-    // All values are bound parameters. Refreshing `acquired_at` in the same
-    // statement invalidates a stale takeover that observed the older value,
-    // because its election predicate includes `runtime_lock_acquired_at`.
-    let sql = "UPDATE works SET runtime_lock_acquired_at = ?, updated_at = ? \
-               WHERE work_id = ? AND creator_id = ? AND runtime_lock_holder = ? \
-                 AND runtime_lock_acquired_at IS NOT NULL";
-    let result = sqlx::query(sql)
-        .bind(&now)
-        .bind(&now)
-        .bind(work_id)
-        .bind(creator_id)
-        .bind(holder)
-        .execute(pool)
-        .await
-        .map_err(LocalDbError::from)?;
+    // Refreshing `acquired_at` in the same statement invalidates a stale
+    // takeover that observed the older value, because its election predicate
+    // includes `runtime_lock_acquired_at`.
+    let result = sqlx::query!(
+        "UPDATE works SET runtime_lock_acquired_at = ?, updated_at = ? WHERE work_id = ? AND creator_id = ? AND runtime_lock_holder = ? AND runtime_lock_acquired_at IS NOT NULL",
+        now,
+        now,
+        work_id,
+        creator_id,
+        holder,
+    )
+    .execute(pool)
+    .await
+    .map_err(LocalDbError::from)?;
     Ok(result.rows_affected() == 1)
 }
 

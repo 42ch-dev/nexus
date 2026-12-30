@@ -448,8 +448,6 @@ fn commit_stage(
     no_replace: bool,
     gate: Option<&WorkArtifactBatchProgress>,
 ) -> Result<(), crate::atomic_write::AtomicWriteError> {
-    #[cfg(test)]
-    maybe_suspend_before_commit(target);
     let outcome = if no_replace {
         crate::atomic_write::commit_no_replace(target, temp, true)
     } else {
@@ -647,10 +645,12 @@ async fn fsync_write_atomic_reported_at(
 ) -> Result<(), AtomicWriteFailure> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let created = Arc::new(AtomicBool::new(false));
+    let publish_sync = Arc::new(std::sync::Mutex::new(()));
     let mut guard = TempFileGuard {
         path: temp_path.clone(),
         cancelled: Arc::clone(&cancelled),
         created: Arc::clone(&created),
+        publish_sync: Arc::clone(&publish_sync),
         armed: true,
     };
 
@@ -704,8 +704,23 @@ async fn fsync_write_atomic_reported_at(
             )))
         }
         Ok(()) => {
+            // The batch gate synchronizes cancellation for a guarded write;
+            // a single write keeps this guard armed through publication so a
+            // dropped future cancels the worker before the lock can release.
+            if gate.is_some() {
+                guard.disarm();
+            }
+            let result = publish_prepared(
+                target.clone(),
+                temp_path.clone(),
+                gate.cloned(),
+                no_replace,
+                Arc::clone(&cancelled),
+                Arc::clone(&publish_sync),
+            )
+            .await;
             guard.disarm();
-            publish_prepared(target.clone(), temp_path.clone(), gate.cloned(), no_replace).await
+            result
         }
         Err(failure) => Err(failure),
     };
@@ -737,6 +752,8 @@ async fn publish_prepared(
     temp_path: PathBuf,
     gate: Option<WorkArtifactBatchProgress>,
     no_replace: bool,
+    cancelled: Arc<AtomicBool>,
+    publish_sync: Arc<std::sync::Mutex<()>>,
 ) -> Result<(), AtomicWriteFailure> {
     let commit_target = target;
     let commit_temp = temp_path;
@@ -759,6 +776,8 @@ async fn publish_prepared(
         if let Some(progress) = gate.as_ref() {
             maybe_suspend_before_publish(&commit_target, progress);
         }
+        #[cfg(test)]
+        maybe_suspend_before_commit(&commit_target);
         let outcome = match gate.as_ref() {
             Some(progress) => {
                 let cancelled_cleanup = || {
@@ -776,7 +795,23 @@ async fn publish_prepared(
                     });
                 }
             }
-            None => publish().0,
+            None => {
+                // The dropping future holds this lock while it sets the
+                // cancellation flag, so a cancelled single write either
+                // observes the flag here or already finished publishing before
+                // its WorkLock could be released.
+                let _sync = publish_sync
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(AtomicWriteFailure {
+                        landed: false,
+                        error: std::io::Error::other("atomic write cancelled"),
+                        link_refused: false,
+                    });
+                }
+                publish().0
+            }
         };
         outcome.map_err(|error| {
             // This worker only runs after ITS prepare created the temp, and the
@@ -808,13 +843,15 @@ async fn publish_prepared(
 /// Dropping the write future runs this `Drop`: it flips the shared cancel
 /// flag so a prepare closure still in flight unlinks the temp it recreates,
 /// then best-effort removes the path — but only once this run created it.
-/// [`disarm`](Self::disarm) runs immediately before the commit task is
-/// spawned — from then on the temp belongs to the rename and is only removed
-/// by the failure cleanup.
+/// For a single write it stays armed through publication and takes
+/// `publish_sync`, so the worker cannot start a commit after the guard
+/// returns. A guarded batch write disarms it before publication because the
+/// receipt's gate owns that synchronization.
 struct TempFileGuard {
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
     created: Arc<AtomicBool>,
+    publish_sync: Arc<std::sync::Mutex<()>>,
     armed: bool,
 }
 
@@ -827,6 +864,10 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if self.armed {
+            let _sync = self
+                .publish_sync
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.cancelled.store(true, Ordering::SeqCst);
             // A refused exclusive open leaves a path this run never owned.
             if self.created.load(Ordering::SeqCst) {
@@ -2067,6 +2108,69 @@ mod tests {
             assert!(
                 residual.is_empty(),
                 "cancelled write leaves no staged temp file: {residual:?}"
+            );
+        });
+    }
+
+    /// Dropping a single write while its publication worker is suspended
+    /// before commit cancels the worker under the publication synchronization,
+    /// so releasing the WorkLock cannot let the cancelled write overwrite a
+    /// newer save.
+    #[test]
+    fn cancelled_single_write_does_not_publish_after_the_work_lock_is_released() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (dir, pool) = rt.block_on(lock_fixture());
+        let target = dir.path().join("chapter.md");
+        std::fs::write(&target, "old bytes").expect("seed target");
+        let (entered, release) = suspend_before_commit(&target);
+
+        rt.block_on(async {
+            let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
+            let pool_for_task = pool.clone();
+            let target_for_task = target.clone();
+            let handle = tokio::spawn(async move {
+                let _lock = WorkLock::acquire(&pool_for_task, "ctr_test", LOCK_TEST_WORK, "http")
+                    .await
+                    .expect("acquire");
+                let _ = acquired_tx.send(());
+                fsync_write_atomic_reported(target_for_task, "new bytes".to_string(), false).await
+            });
+
+            acquired_rx.await.expect("the write future acquired its lock");
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = entered_tx.send(
+                    entered.recv_timeout(std::time::Duration::from_secs(10)),
+                );
+            });
+            entered_rx
+                .await
+                .expect("join the suspension probe")
+                .expect("the publication worker suspends before commit");
+
+            handle.abort();
+            assert!(
+                handle
+                    .await
+                    .expect_err("aborting cancels the write")
+                    .is_cancelled(),
+                "the write future is cancelled"
+            );
+            wait_until_unlocked(&pool).await;
+
+            release.send(()).expect("release the suspended worker");
+            tokio::task::spawn_blocking(|| ())
+                .await
+                .expect("sentinel resolves after the cancelled worker exits");
+
+            assert_eq!(
+                std::fs::read_to_string(&target).expect("read target"),
+                "old bytes",
+                "the cancelled write must not overwrite after the lock is released"
             );
         });
     }

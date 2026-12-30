@@ -78,6 +78,9 @@ expect disallowed_crate_alias 1 "FAILED: unmatched SQL site: crates/nexus-core/s
 expect disallowed_crate_alias 1 "2 unmatched SQL site(s)"
 expect disallowed_glob_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/globbed.rs"
 expect disallowed_glob_import 1 "1 unmatched SQL site(s)"
+# 4g. Outer brace groups resolve their nested sqlx imports.
+expect disallowed_outer_brace_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/outer.rs:4 load ×2"
+expect disallowed_outer_brace_import 1 "2 unmatched SQL site(s)"
 # 4f. Two same-line sqlx::query calls count as two occurrences.
 expect disallowed_same_line_count 1 "FAILED: unmatched SQL site: crates/nexus-core/src/same_line.rs:4 twice ×2"
 expect allowed_non_query_import 0 "SQL ownership guard OK"
