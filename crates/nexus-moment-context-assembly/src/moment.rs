@@ -569,6 +569,13 @@ impl MomentContext {
     /// The remaining budget (after personality) is distributed across
     /// `world_state`, `timeline`, and `world_kb` in order.
     ///
+    /// When `world_kb` is truncated or empty, `injected_entries` is cleared
+    /// conservatively because `MomentContext` does not store per-entry rendered
+    /// spans (omitting an entry only causes a safe re-injection next turn,
+    /// whereas keeping a dropped entry would silently suppress it).
+    /// [`assemble_moment_with_directive`] repopulates the exact surviving pairs
+    /// whose complete rendered text remained intact after truncation.
+    ///
     /// Token count uses chars/4 heuristic (spec §9.3).
     pub fn apply_cross_domain_truncation(&mut self, max_tokens: usize) {
         let max_chars = max_tokens.saturating_mul(4);
@@ -580,7 +587,14 @@ impl MomentContext {
 
         remaining = Self::truncate_section(&mut self.world_state, remaining);
         remaining = Self::truncate_section(&mut self.timeline, remaining);
+        let world_kb_before_len = self.world_kb.as_ref().map(String::len);
         remaining = Self::truncate_section(&mut self.world_kb, remaining);
+        let world_kb_after_len = self.world_kb.as_ref().map(String::len);
+        if world_kb_after_len != world_kb_before_len
+            || self.world_kb.as_deref().is_some_and(str::is_empty)
+        {
+            self.injected_entries.clear();
+        }
 
         if rest_stage0.chars().count() > remaining {
             self.stage0_context = if personality_part.is_empty() {
@@ -812,11 +826,14 @@ where
     let mut activation_budget: Option<ActivationBudget> = None;
     let mut slot_map: Option<Vec<SlotMapEntry>> = None;
     let mut hygiene_trace: Option<Vec<crate::hygiene::HygieneTraceEntry>> = None;
-    let mut injected_entries: Vec<AssembleExclusionPair> = Vec::new();
+    let mut rendered_injected: Vec<(AssembleExclusionPair, String)> = Vec::new();
     let world_kb = if let Some(ref world_id) = request.world_id {
         match fetch_world_kb_entries(kb_store, world_id, request).await {
             Ok(entries) if !entries.is_empty() => {
-                let entries = if request.activation_enabled {
+                let entries = filter_excluded_entries(entries, request.exclude_injected.as_deref());
+                if entries.is_empty() {
+                    None
+                } else if request.activation_enabled {
                     let activation_result = request.hop_edges.as_deref().map_or_else(
                         || {
                             nexus_spoke_adapter::adapter::activation::apply_activation(
@@ -846,22 +863,18 @@ where
                     );
                     activation_trace = Some(activation_result.trace);
                     activation_budget = activation_result.budget;
-                    activation_result.matched
-                } else {
-                    entries
-                };
-                let entries = filter_excluded_entries(entries, request.exclude_injected.as_deref());
-                if entries.is_empty() {
-                    None
-                } else if request.activation_enabled {
-                    let (rendered, map, hygiene, injected) =
-                        render_gated_slots(entries, request.generation_stage);
+                    let GatedSlotsOutput {
+                        rendered,
+                        slot_map: map,
+                        hygiene_trace: hygiene,
+                        rendered_injected: injected,
+                    } = render_gated_slots(activation_result.matched, request.generation_stage);
                     slot_map = Some(map);
                     hygiene_trace = Some(hygiene);
-                    injected_entries = injected;
+                    rendered_injected = injected;
                     rendered
                 } else {
-                    injected_entries = collect_injected_pairs(entries.iter());
+                    rendered_injected = collect_rendered_injected_pairs(entries.iter());
                     Some(slots::format_entries(&entries))
                 }
             }
@@ -898,12 +911,15 @@ where
             a.is_character()
                 .then(|| a.character_mind.clone().unwrap_or_default())
         }),
-        injected_entries,
+        injected_entries: Vec::new(),
     };
 
     if let Some(max_tokens) = request.max_tokens {
         ctx.apply_cross_domain_truncation(max_tokens);
     }
+
+    ctx.injected_entries =
+        retain_intact_injected_entries(rendered_injected, ctx.world_kb.as_deref());
 
     ctx
 }
@@ -994,35 +1010,85 @@ fn filter_excluded_entries(
         .collect()
 }
 
-/// Collect exact `(entry_id, revision)` pairs for entries carrying a concrete
-/// revision. Unversioned entries are omitted honestly (never synthesized).
-fn collect_injected_pairs<'a>(
+/// Collect exact `(entry_id, revision)` pairs alongside each entry's rendered
+/// markdown text for entries carrying a concrete revision. Unversioned entries
+/// are omitted honestly (never synthesized).
+fn collect_rendered_injected_pairs<'a>(
     entries: impl IntoIterator<Item = &'a KnowledgeEntryRecord>,
-) -> Vec<AssembleExclusionPair> {
+) -> Vec<(AssembleExclusionPair, String)> {
     entries
         .into_iter()
         .filter_map(|entry| {
             let revision = entry.revision?;
             let entry_id = AssembleExclusionPairEntryId::try_from(entry.entry_id.as_str()).ok()?;
-            Some(AssembleExclusionPair { entry_id, revision })
+            let rendered = slots::format_entries(std::slice::from_ref(entry));
+            Some((AssembleExclusionPair { entry_id, revision }, rendered))
         })
         .collect()
+}
+
+/// Filter rendered `(pair, rendered_entry)` candidates to those whose complete
+/// rendered text survived inside `world_kb` in emit order, bounded by line
+/// starts/ends (so a mid-entry truncation or duplicate line never produces a
+/// false positive).
+fn retain_intact_injected_entries(
+    candidates: Vec<(AssembleExclusionPair, String)>,
+    world_kb: Option<&str>,
+) -> Vec<AssembleExclusionPair> {
+    let Some(world_kb) = world_kb.filter(|text| !text.is_empty()) else {
+        return Vec::new();
+    };
+    let mut cursor = 0;
+    let mut surviving = Vec::with_capacity(candidates.len());
+    for (pair, rendered) in candidates {
+        if let Some(found) = find_complete_entry_after(world_kb, cursor, &rendered) {
+            cursor = found + rendered.len();
+            surviving.push(pair);
+        }
+    }
+    surviving
+}
+
+/// Find `needle` at or after `from` in `haystack` such that it starts at index
+/// 0 or immediately after `\n`, and ends at `haystack.len()` or immediately
+/// before `\n`.
+fn find_complete_entry_after(haystack: &str, from: usize, needle: &str) -> Option<usize> {
+    let mut search_from = from;
+    while let Some(rel) = haystack.get(search_from..)?.find(needle) {
+        let start = search_from + rel;
+        let end = start + needle.len();
+        let starts_at_boundary = start == 0
+            || haystack
+                .as_bytes()
+                .get(start.saturating_sub(1))
+                .is_some_and(|&b| b == b'\n');
+        let ends_at_boundary =
+            end == haystack.len() || haystack.as_bytes().get(end).is_some_and(|&b| b == b'\n');
+        if starts_at_boundary && ends_at_boundary {
+            return Some(start);
+        }
+        let step = haystack[start..].chars().next()?.len_utf8();
+        search_from = start + step;
+    }
+    None
+}
+
+struct GatedSlotsOutput {
+    rendered: Option<String>,
+    slot_map: Vec<SlotMapEntry>,
+    hygiene_trace: Vec<crate::hygiene::HygieneTraceEntry>,
+    rendered_injected: Vec<(AssembleExclusionPair, String)>,
 }
 
 fn render_gated_slots(
     entries: Vec<KnowledgeEntryRecord>,
     stage: Option<GenerationStage>,
-) -> (
-    Option<String>,
-    Vec<SlotMapEntry>,
-    Vec<crate::hygiene::HygieneTraceEntry>,
-    Vec<AssembleExclusionPair>,
-) {
+) -> GatedSlotsOutput {
     let gated = slots::apply_stage_gate(entries, stage);
-    let (hygiened, trace) = crate::hygiene::apply_hygiene(gated);
+    let (hygiened, hygiene_trace) = crate::hygiene::apply_hygiene(gated);
     let routing = slots::route_slots(hygiened);
-    let map = routing.to_slot_map();
-    let injected = collect_injected_pairs(
+    let slot_map = routing.to_slot_map();
+    let rendered_injected = collect_rendered_injected_pairs(
         routing
             .before
             .iter()
@@ -1031,7 +1097,12 @@ fn render_gated_slots(
             .chain(routing.outlets.values().flatten())
             .chain(routing.post_history.iter()),
     );
-    (slots::render_slots(&routing), map, trace, injected)
+    GatedSlotsOutput {
+        rendered: slots::render_slots(&routing),
+        slot_map,
+        hygiene_trace,
+        rendered_injected,
+    }
 }
 
 fn render_character_mind_headings(mind: &CharacterMindInput) -> String {
@@ -3096,5 +3167,245 @@ mod tests {
                 .collect();
             assert_eq!(round3_pairs, vec![("kb_alpha", 2)]);
         }
+    }
+
+    #[tokio::test]
+    async fn exclude_injected_omits_truncated_entries_and_reinjects_next_turn() {
+        use nexus_knowledge::world_kb::knowledge_entry::{
+            KnowledgeEntryBody, KnowledgeEntryRecord,
+        };
+
+        for activation_enabled in [true, false] {
+            let stores = TestStores::new();
+
+            let mut first = KnowledgeEntryRecord::new("wld_1", BlockType::Character, "First");
+            first.entry_id = "kb_first".to_string();
+            first.revision = Some(1);
+            first.body = Some(KnowledgeEntryBody {
+                summary: Some("Short first summary".to_string()),
+                ..KnowledgeEntryBody::default()
+            });
+
+            let mut second = KnowledgeEntryRecord::new("wld_1", BlockType::Character, "Second");
+            second.entry_id = "kb_second".to_string();
+            second.revision = Some(1);
+            second.body = Some(KnowledgeEntryBody {
+                summary: Some("Second entry summary long enough to be dropped".to_string()),
+                ..KnowledgeEntryBody::default()
+            });
+
+            stores.kb.insert_knowledge_entry(first).await.unwrap();
+            stores.kb.insert_knowledge_entry(second).await.unwrap();
+
+            let probe_req = MomentRequest::new(Stage0Assembly::default())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled);
+            let probe = assemble_moment(&probe_req, &stores.narrative, &stores.kb).await;
+            let probe_kb = probe.world_kb.expect("probe world_kb");
+            let mut probe_lines = probe_kb.lines();
+            let first_rendered = probe_lines.next().expect("first line").to_string();
+            let second_rendered = probe_lines.next().expect("second line").to_string();
+            let (kept_id, kept_line, dropped_id, dropped_line) = if first_rendered.contains("First")
+            {
+                ("kb_first", first_rendered, "kb_second", second_rendered)
+            } else {
+                ("kb_second", first_rendered, "kb_first", second_rendered)
+            };
+
+            // Reserve space so the first rendered entry stays intact and truncation cuts inside the second line.
+            let line_drop_chars = kept_line.chars().count() + 10;
+            let line_drop_tokens = line_drop_chars.div_ceil(4);
+            assert!(
+                line_drop_tokens * 4 >= kept_line.chars().count()
+                    && line_drop_tokens * 4
+                        < kept_line.chars().count() + 1 + dropped_line.chars().count(),
+                "test budget must keep first rendered entry intact and cut second"
+            );
+
+            let round1_req = MomentRequest::new(Stage0Assembly::default())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled)
+                .with_max_tokens(line_drop_tokens);
+            let round1 = assemble_moment(&round1_req, &stores.narrative, &stores.kb).await;
+            let kb1 = round1.world_kb.as_deref().unwrap_or("");
+            assert_eq!(
+                kb1, kept_line,
+                "activation={activation_enabled}: first rendered entry must remain intact"
+            );
+            let round1_pairs: Vec<(&str, u64)> = round1
+                .injected_entries
+                .iter()
+                .map(|p| (p.entry_id.as_str(), p.revision))
+                .collect();
+            assert_eq!(
+                round1_pairs,
+                vec![(kept_id, 1)],
+                "activation={activation_enabled}: dropped entry must not appear in injected_entries"
+            );
+
+            // Passing Round 1's injected_entries to an untruncated Round 2 must still render the dropped entry.
+            let round2_req = MomentRequest::new(Stage0Assembly::default())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled)
+                .with_exclude_injected(round1.injected_entries);
+            let round2 = assemble_moment(&round2_req, &stores.narrative, &stores.kb).await;
+            let kb2 = round2.world_kb.as_deref().unwrap_or("");
+            assert_eq!(
+                kb2, dropped_line,
+                "activation={activation_enabled}: dropped entry must re-render on Round 2"
+            );
+            let round2_pairs: Vec<(&str, u64)> = round2
+                .injected_entries
+                .iter()
+                .map(|p| (p.entry_id.as_str(), p.revision))
+                .collect();
+            assert_eq!(round2_pairs, vec![(dropped_id, 1)]);
+
+            // Mid-entry truncation of the first rendered entry must yield empty injected_entries.
+            let mid_tokens = 3; // 12 chars < kept_line length, no newline -> cuts mid-entry
+            let mid_req = MomentRequest::new(Stage0Assembly::default())
+                .with_world("wld_1")
+                .with_activation_enabled(activation_enabled)
+                .with_max_tokens(mid_tokens);
+            let mid_ctx = assemble_moment(&mid_req, &stores.narrative, &stores.kb).await;
+            let mid_kb = mid_ctx.world_kb.as_deref().unwrap_or("");
+            assert!(
+                !mid_kb.is_empty() && !mid_kb.contains(&kept_line),
+                "activation={activation_enabled}: expected mid-entry truncation, got {mid_kb:?}"
+            );
+            assert!(
+                mid_ctx.injected_entries.is_empty(),
+                "activation={activation_enabled}: mid-truncated entry must not be reported as injected"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_cross_domain_truncation_direct_call_clears_injected_entries_when_truncated() {
+        let pair = AssembleExclusionPair {
+            entry_id: AssembleExclusionPairEntryId::try_from("kb_1").expect("valid id"),
+            revision: 3,
+        };
+        let mut ctx = MomentContext {
+            world_kb: Some("- **Alpha** [Character]: long summary text".to_string()),
+            injected_entries: vec![pair.clone()],
+            ..MomentContext::default()
+        };
+
+        // Untruncated direct call keeps injected_entries.
+        ctx.apply_cross_domain_truncation(50);
+        assert_eq!(ctx.injected_entries.len(), 1);
+        assert_eq!(
+            ctx.injected_entries[0].entry_id.as_str(),
+            pair.entry_id.as_str()
+        );
+
+        // Truncated direct call clears injected_entries conservatively.
+        ctx.apply_cross_domain_truncation(4);
+        assert!(
+            ctx.injected_entries.is_empty(),
+            "direct truncation that alters world_kb must clear injected_entries"
+        );
+    }
+
+    #[tokio::test]
+    async fn exclude_injected_runs_before_activation_and_hops() {
+        use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
+
+        let stores = TestStores::new();
+        let entries = [
+            (
+                "kb_harbor",
+                "Harbor",
+                BlockType::Scene,
+                serde_json::json!({"activation": {"keys": ["king"], "logic": "and_any"}}),
+                1_u64,
+            ),
+            (
+                "kb_dock",
+                "Dawn Dock",
+                BlockType::Scene,
+                serde_json::json!({"activation": {"keys": ["dragon"], "logic": "and_any"}}),
+                1_u64,
+            ),
+            (
+                "kb_guild",
+                "Harbor Guild",
+                BlockType::Organization,
+                serde_json::json!({"activation": {"keys": ["elf"], "logic": "and_any"}}),
+                1_u64,
+            ),
+        ];
+        for (id, name, block_type, modules, rev) in entries {
+            let mut record = KnowledgeEntryRecord::new("wld_1", block_type, name);
+            record.entry_id = id.to_string();
+            record.modules = Some(modules);
+            record.revision = Some(rev);
+            stores.kb.insert_knowledge_entry(record).await.unwrap();
+        }
+
+        // Excluding the 1-hop neighbor (kb_dock) before activation removes it from
+        // activation_trace, slot_map, and world_kb, while primary kb_harbor still fires.
+        let excl_dock = AssembleExclusionPair {
+            entry_id: AssembleExclusionPairEntryId::try_from("kb_dock").expect("valid id"),
+            revision: 1,
+        };
+        let req = MomentRequest::new(stage0_with("A king rules the land."))
+            .with_world("wld_1")
+            .with_hop_edges(hop_fixture_edges())
+            .with_exclude_injected(vec![excl_dock]);
+        let ctx = assemble_moment(&req, &stores.narrative, &stores.kb).await;
+
+        let kb_text = ctx.world_kb.as_deref().unwrap_or("");
+        assert!(
+            kb_text.contains("Harbor"),
+            "primary hit must stay: {kb_text}"
+        );
+        assert!(
+            !kb_text.contains("Dawn Dock"),
+            "excluded hop target must not render: {kb_text}"
+        );
+        let trace = ctx
+            .activation_trace
+            .as_ref()
+            .expect("activation trace present");
+        assert!(
+            !trace.iter().any(|row| row.entry_id == "kb_dock"),
+            "excluded entry must not appear in activation_trace: {trace:?}"
+        );
+        assert!(
+            trace
+                .iter()
+                .any(|row| row.entry_id == "kb_harbor" && row.accepted),
+            "surviving primary entry must still activate: {trace:?}"
+        );
+        let slot_map = ctx.slot_map.as_ref().expect("slot_map present");
+        assert!(
+            !slot_map.iter().any(|row| row.entry_id == "kb_dock"),
+            "excluded entry must not appear in slot_map: {slot_map:?}"
+        );
+        assert!(
+            slot_map.iter().any(|row| row.entry_id == "kb_harbor"),
+            "surviving primary entry must appear in slot_map: {slot_map:?}"
+        );
+
+        // Excluding every candidate short-circuits before activation entirely.
+        let all_excluded: Vec<AssembleExclusionPair> = ["kb_harbor", "kb_dock", "kb_guild"]
+            .into_iter()
+            .map(|id| AssembleExclusionPair {
+                entry_id: AssembleExclusionPairEntryId::try_from(id).expect("valid id"),
+                revision: 1,
+            })
+            .collect();
+        let req_all = MomentRequest::new(stage0_with("A king rules the land."))
+            .with_world("wld_1")
+            .with_hop_edges(hop_fixture_edges())
+            .with_exclude_injected(all_excluded);
+        let ctx_all = assemble_moment(&req_all, &stores.narrative, &stores.kb).await;
+        assert!(ctx_all.world_kb.is_none());
+        assert!(ctx_all.activation_trace.is_none());
+        assert!(ctx_all.activation_budget.is_none());
+        assert!(ctx_all.slot_map.is_none());
+        assert!(ctx_all.injected_entries.is_empty());
     }
 }
