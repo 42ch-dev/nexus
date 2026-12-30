@@ -614,7 +614,7 @@ fn enable_cli_child_subreaper() {
             target: "nexus42::acp",
             refusal_code = err.code.as_str(),
             recovery_class = err.code.recovery_class().as_str(),
-            failure_stage = err.stage().map(agents_hub::FailureStage::as_str),
+            failure_stage = err.stage().map(|stage| stage.as_str()),
             "child subreaper setup refused; continuing without subreaper"
         );
     }
@@ -885,13 +885,25 @@ async fn probe_agent(agent_ref: &str) -> Result<()> {
     )
     .await;
 
+    handle_probe_result(agent, probe_result, &mut std::io::stdout())
+}
+
+fn handle_probe_result(
+    agent: &AgentEntry,
+    probe_result: std::result::Result<
+        std::result::Result<agents_hub::ProbeReport, Refused>,
+        tokio::time::error::Elapsed,
+    >,
+    stdout: &mut dyn Write,
+) -> Result<()> {
     match probe_result {
         Ok(Ok(report)) => {
-            println!("✓ Agent probe successful");
-            println!("  Agent: {} v{}", agent.id, agent.version);
-            println!("  Distribution: {}", describe_distribution(agent));
-            println!("  Host auth: {}", report.host_auth.as_str());
-            println!(
+            let _ = writeln!(stdout, "✓ Agent probe successful");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
+            let _ = writeln!(stdout, "  Distribution: {}", describe_distribution(agent));
+            let _ = writeln!(stdout, "  Host auth: {}", report.host_auth.as_str());
+            let _ = writeln!(
+                stdout,
                 "  Capabilities: streaming={}, cancel={}, permission_policy={}, mcp_injection={}, resume={}",
                 report.negotiated.streaming,
                 report.negotiated.cancel,
@@ -899,29 +911,26 @@ async fn probe_agent(agent_ref: &str) -> Result<()> {
                 report.negotiated.mcp_injection,
                 report.negotiated.resume
             );
-            println!("  Latency: {}ms", report.handshake.as_millis());
+            let _ = writeln!(stdout, "  Latency: {}ms", report.handshake.as_millis());
             Ok(())
         }
         Ok(Err(err)) => {
             let diag = format_sanitized_refusal(&err);
-            println!("✗ Agent probe failed");
-            println!("  Agent: {} v{}", agent.id, agent.version);
-            println!("  Distribution: {}", agent.distribution.source_kind());
-            println!("  Diagnostic: {diag}");
-            if matches!(
-                err.code,
-                Refusal::UntrustedFile | Refusal::DescendantsAlive | Refusal::ReclaimUnverified
-            ) {
-                Err(crate::errors::CliError::Other(format!(
-                    "agent probe failed ({diag})"
-                )))
-            } else {
-                Ok(())
-            }
+            let _ = writeln!(stdout, "✗ Agent probe failed");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
+            let _ = writeln!(
+                stdout,
+                "  Distribution: {}",
+                agent.distribution.source_kind()
+            );
+            let _ = writeln!(stdout, "  Diagnostic: {diag}");
+            Err(crate::errors::CliError::Other(format!(
+                "agent probe failed ({diag})"
+            )))
         }
         Err(_) => {
-            println!("✗ Agent probe timed out after 15s");
-            println!("  Agent: {} v{}", agent.id, agent.version);
+            let _ = writeln!(stdout, "✗ Agent probe timed out after 15s");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
             Err(crate::errors::CliError::Other(
                 "agent probe timed out after 15s".to_string(),
             ))
@@ -1566,33 +1575,36 @@ async fn execute_turn_with_cancel(
     }
 }
 
-async fn run_interactive_loop(
+async fn run_interactive_loop_with_input<F>(
     session: &dyn agents_hub::Session,
+    mut lines: tokio::sync::mpsc::Receiver<std::io::Result<Option<String>>>,
+    cancel: F,
     stdout: &mut (dyn Write + Send),
     stderr: &mut (dyn Write + Send),
-) -> Result<()> {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+) -> Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>> + Send,
+{
+    tokio::pin!(cancel);
     loop {
         let _ = write!(stderr, "> ");
         let _ = stderr.flush();
 
         let next_line = tokio::select! {
-            res = lines.next_line() => res,
-            _ = tokio::signal::ctrl_c() => {
+            res = lines.recv() => res,
+            _ = &mut cancel => {
                 let _ = writeln!(stderr, "\nExiting (Ctrl+C).");
                 break;
             }
         };
 
         let line = match next_line {
-            Ok(Some(line)) => line,
-            Ok(None) => {
+            Some(Ok(Some(line))) => line,
+            Some(Ok(None)) | None => {
                 let _ = writeln!(stderr, "\nExiting (EOF).");
                 break;
             }
-            Err(err) => {
+            Some(Err(err)) => {
                 return Err(crate::errors::CliError::Other(format!(
                     "failed to read stdin: {err}"
                 )));
@@ -1611,6 +1623,45 @@ async fn run_interactive_loop(
         execute_turn_with_cancel(session, trimmed.to_string(), stdout, stderr).await?;
     }
     Ok(())
+}
+
+async fn run_interactive_loop(
+    session: &dyn agents_hub::Session,
+    stdout: &mut (dyn Write + Send),
+    stderr: &mut (dyn Write + Send),
+) -> Result<()> {
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Option<String>>>(1);
+    std::thread::Builder::new()
+        .name("nexus42-acp-stdin".to_string())
+        .spawn(move || {
+            use std::io::BufRead;
+
+            let stdin = std::io::stdin();
+            let mut reader = stdin.lock();
+            loop {
+                let mut buf = String::new();
+                match reader.read_line(&mut buf) {
+                    Ok(0) => {
+                        let _ = tx.blocking_send(Ok(None));
+                        break;
+                    }
+                    Ok(_) => {
+                        if tx.blocking_send(Ok(Some(buf))).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.blocking_send(Err(err));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|err| {
+            crate::errors::CliError::Other(format!("failed to spawn stdin reader: {err}"))
+        })?;
+
+    run_interactive_loop_with_input(session, rx, tokio::signal::ctrl_c(), stdout, stderr).await
 }
 
 #[cfg(test)]
@@ -2189,5 +2240,95 @@ mod tests {
             unv_res.is_err(),
             "TreeExit::Unverified must fail instead of reporting success"
         );
+    }
+
+    #[tokio::test]
+    async fn interactive_loop_exits_immediately_on_cancel_while_input_channel_stays_open() {
+        let session = MockCliSession {
+            handle: agents_hub::SessionHandle::mint(),
+            proof: ReclaimProof::new(
+                None,
+                agents_hub::ReclaimReason::Shutdown,
+                agents_hub::LeaderExit::NotObserved,
+                TreeExit::Gone,
+                agents_hub::AbortObservation::NotRequested,
+                Cleanup::NotNeeded,
+            ),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let (_tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Option<String>>>(1);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        let res = run_interactive_loop_with_input(
+            &session,
+            rx,
+            std::future::ready(Ok(())),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await;
+
+        assert!(res.is_ok(), "cancel must return Ok(()): {res:?}");
+        let err_text = String::from_utf8_lossy(&stderr);
+        assert!(
+            err_text.contains("Exiting (Ctrl+C)."),
+            "stderr missing Ctrl+C exit message: {err_text}"
+        );
+    }
+
+    #[test]
+    fn handle_probe_result_fails_and_sanitizes_all_refusals() {
+        let agent = registry::AgentEntry {
+            id: "probe-fixture".to_string(),
+            name: "Probe Fixture".to_string(),
+            version: "1.2.3".to_string(),
+            description: None,
+            repository: None,
+            authors: None,
+            license: None,
+            icon: None,
+            distribution: registry::Distribution {
+                npx: Some(registry::NpxDistribution {
+                    package: "@fixture/probe@1.2.3".to_string(),
+                    args: None,
+                    env: None,
+                }),
+                binary: None,
+            },
+        };
+        let sentinel = "SECRET_PROBE_SENTINEL_919";
+        for (code, expected_code) in [
+            (Refusal::ProtocolError, "code=PROTOCOL_ERROR"),
+            (Refusal::Timeout, "code=TIMEOUT"),
+            (Refusal::UntrustedFile, "code=UNTRUSTED_FILE"),
+        ] {
+            let refused = Refused::new(code, sentinel)
+                .with_diagnostic(agents_hub::DiagnosticContext::new(FailureStage::Initialize));
+            let mut out = Vec::new();
+            let res = handle_probe_result(&agent, Ok(Err(refused)), &mut out);
+            let err = res.expect_err("all refusals must fail probe");
+            let stdout = String::from_utf8_lossy(&out);
+            assert!(
+                stdout.contains("✗ Agent probe failed"),
+                "stdout missing failure header for {expected_code}: {stdout}"
+            );
+            assert!(
+                stdout.contains(expected_code),
+                "stdout missing sanitized code {expected_code}: {stdout}"
+            );
+            assert!(
+                stdout.contains("stage=initialize"),
+                "stdout missing stage for {expected_code}: {stdout}"
+            );
+            assert!(
+                !stdout.contains(sentinel),
+                "stdout leaked sentinel for {expected_code}: {stdout}"
+            );
+            assert!(
+                !err.to_string().contains(sentinel),
+                "error leaked sentinel for {expected_code}: {err}"
+            );
+        }
     }
 }

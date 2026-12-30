@@ -377,3 +377,33 @@ fn help_shows_acp_top_level() {
         .success()
         .stdout(predicate::str::contains("ACP capability plane"));
 }
+
+#[test]
+fn acp_doctor_json_with_verbose_emits_valid_json_stdout() {
+    let tmp = TempDir::new().expect("Failed to create temp dir");
+
+    let output = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["--verbose", "acp", "doctor", "--json"])
+        .env("HOME", tmp.path())
+        .output()
+        .expect("Failed to execute command");
+
+    assert!(
+        output.status.success(),
+        "acp doctor --json with --verbose failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "stdout must be valid JSON even with --verbose: {err}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        )
+    });
+    assert!(
+        parsed["entries"].is_array(),
+        "doctor JSON report must contain entries array: {parsed}"
+    );
+}

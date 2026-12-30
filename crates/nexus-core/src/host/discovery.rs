@@ -1373,32 +1373,39 @@ pub fn safe_provider_message(error: &HostError) -> String {
     }
 }
 
+fn is_launch_stage(stage: &str) -> bool {
+    matches!(
+        stage,
+        "launch"
+            | "initialize"
+            | "session"
+            | "discovery"
+            | "trust"
+            | "spawn"
+            | "startup"
+            | "session_new"
+            | "auth_check"
+            | "prelude_seal"
+    )
+}
+
 /// Whether a session launch failure should invalidate provider readiness.
 ///
-/// Launch/initialize/session failures invalidate; a prompt-content timeout
-/// after initialization does not.
+/// Launch/initialize/session failures invalidate; a prompt-content timeout or
+/// post-launch protocol/internal error does not.
 #[must_use]
 pub fn is_launch_class_failure(error: &HostError) -> bool {
     match error {
         HostError::LaunchFailed { .. }
         | HostError::CleanupUnconfirmed { .. }
         | HostError::ProviderUnavailable { .. } => true,
-        HostError::OperationTimeout { stage, .. } => {
-            matches!(
-                stage.as_str(),
-                "launch"
-                    | "initialize"
-                    | "session"
-                    | "discovery"
-                    | "trust"
-                    | "spawn"
-                    | "startup"
-                    | "session_new"
-                    | "auth_check"
-                    | "prelude_seal"
-            )
-        }
-        _ => false,
+        HostError::OperationTimeout { .. }
+        | HostError::ProviderProtocolError { .. }
+        | HostError::InternalHostError { .. } => error.failure_stage().is_some_and(is_launch_stage),
+        HostError::CapabilityUnsupported { .. }
+        | HostError::PolicyDenied { .. }
+        | HostError::OwnerWorkspaceMismatch { .. }
+        | HostError::OperationCancelled { .. } => false,
     }
 }
 
@@ -2859,6 +2866,88 @@ enabled = true
             assert!(
                 !is_launch_class_failure(&HostError::timeout(stage, "timed out")),
                 "stage {stage} must not be launch-class"
+            );
+        }
+    }
+
+    #[test]
+    fn launch_class_failure_classifies_protocol_and_non_launch_errors_by_stage() {
+        let ready_health = || ProviderHealth {
+            provider_id: ProviderId::new("mock"),
+            available: true,
+            latency_ms: Some(12),
+            message: Some("initialize handshake succeeded".to_string()),
+        };
+
+        for stage in [
+            "initialize",
+            "session_new",
+            "spawn",
+            "startup",
+            "auth_check",
+        ] {
+            let err = HostError::protocol_error(
+                "protocol failure",
+                Some(format!(
+                    "code=protocol_error, recovery=retryable, stage={stage}"
+                )),
+            );
+            assert!(
+                is_launch_class_failure(&err),
+                "protocol error at stage {stage} must be launch-class"
+            );
+            let mut health = ready_health();
+            assert!(
+                invalidate_health(&mut health, &err),
+                "protocol error at stage {stage} must invalidate health"
+            );
+            assert!(!health.available);
+        }
+
+        for stage in [
+            "prompt_dispatch",
+            "stream",
+            "approval",
+            "cancel",
+            "reclaim",
+            "catalog",
+        ] {
+            let err = HostError::protocol_error(
+                "protocol failure",
+                Some(format!(
+                    "code=protocol_error, recovery=retryable, stage={stage}"
+                )),
+            );
+            assert!(
+                !is_launch_class_failure(&err),
+                "protocol error at stage {stage} must not be launch-class"
+            );
+            let mut health = ready_health();
+            assert!(
+                !invalidate_health(&mut health, &err),
+                "protocol error at stage {stage} must not invalidate health"
+            );
+            assert!(health.available);
+        }
+
+        let unstaged = HostError::protocol_error("protocol failure", None);
+        assert!(!is_launch_class_failure(&unstaged));
+        let mut health = ready_health();
+        assert!(!invalidate_health(&mut health, &unstaged));
+        assert!(health.available);
+
+        for err in [
+            HostError::policy_denied("policy denied (code=policy_denied, stage=session_new)"),
+            HostError::capability_unsupported(
+                ProviderId::new("mock"),
+                "streaming",
+                "unsupported (code=unsupported, stage=session_new)",
+            ),
+            HostError::cancelled("cancelled (code=cancelled, stage=session_new)"),
+        ] {
+            assert!(
+                !is_launch_class_failure(&err),
+                "non-launch error variant must not be launch-class: {err:?}"
             );
         }
     }

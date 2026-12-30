@@ -1029,6 +1029,7 @@ collision admission remain with the capability/Connect owners.
 
 #### 6.4 `nexus42 acp`（能力协议命令组）
 
+- `nexus42 acp doctor [--json] [--agent <id>] [--probe] [--login-shell]`（本机 `agents-hub` harness 诊断，非 loopback 守护进程探测）
 - `nexus42 acp probe`
 - `nexus42 acp run <agent_ref>`
 - `nexus42 acp registry list|inspect`

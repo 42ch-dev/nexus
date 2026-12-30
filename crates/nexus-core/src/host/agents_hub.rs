@@ -595,10 +595,24 @@ impl HubRuntime {
                     return Err(error);
                 }
             };
-        let adaptation = self
-            .hub
-            .inspect_profile(runtime, SessionProfile::Agentic)
-            .ok();
+        // Keep the opened session handle so callers can close it cleanly instead
+        // of leaking the child process; degrade to a conservative capability descriptor.
+        let adaptation = match self.hub.inspect_profile(runtime, SessionProfile::Agentic) {
+            Ok(adaptation) => Some(adaptation),
+            Err(refused) => {
+                tracing::warn!(
+                    target: "nexus_core::host::session",
+                    provider = %provider_id,
+                    refusal_code = refused.code.as_str(),
+                    recovery_class = refused.code.recovery_class().as_str(),
+                    stage = discovery::refusal_stage_or(&refused, "session"),
+                    exit_code = refused.exit_code(),
+                    protocol_code = refused.protocol_code(),
+                    "profile inspection refused; using conservative capability descriptor"
+                );
+                None
+            }
+        };
         let driver_id = adaptation.as_ref().and_then(|row| row.driver);
         let supports_persist_session = adaptation
             .as_ref()
