@@ -189,11 +189,11 @@ fn format_write_lint_error(report: &WriteLintReport) -> String {
     format!("{WRITE_LINT_FAILED}: {}", details.join("; "))
 }
 
-fn enforce_write_lint(report: WriteLintReport) -> CoreResult<()> {
+fn enforce_write_lint(report: &WriteLintReport) -> CoreResult<()> {
     if report.ok {
         Ok(())
     } else {
-        Err(invalid_input(format_write_lint_error(&report)))
+        Err(invalid_input(format_write_lint_error(report)))
     }
 }
 
@@ -1879,7 +1879,7 @@ impl CoreService {
             "structured": { "nexus_legacy": legacy },
         });
         let extensions = capture_anchor_extensions(&session_id, &raw_digest);
-        enforce_write_lint(lint_memory_write(&content, Some(&extensions)))?;
+        enforce_write_lint(&lint_memory_write(&content, Some(&extensions)))?;
 
         let memory = self.creator_memory_writer(principal).await?;
         let digest = match spoke_operations::jcs_sha256_hex(&json!(pending_id)) {
@@ -1967,7 +1967,7 @@ impl CoreService {
         }
         let memory_id = mint_creator_memory_id();
         let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
-        enforce_write_lint(lint_memory_write(&content, None))?;
+        enforce_write_lint(&lint_memory_write(&content, None))?;
         memory
             .create_memory_record(
                 &namespaced_record_kind(kind),
@@ -2014,7 +2014,7 @@ impl CoreService {
         }
         let (memory_id, kind, source_session_ids) = creator_memory_identity(&record);
         let content = creator_memory_content(slug, &kind, &memory_id, body, &source_session_ids);
-        enforce_write_lint(lint_memory_write(&content, None))?;
+        enforce_write_lint(&lint_memory_write(&content, None))?;
         let identity = format!("{}@{}", revision.record_id, revision.revision);
         match memory
             .update_memory_record(
@@ -2095,7 +2095,7 @@ impl CoreService {
         expected_revision: Option<u64>,
     ) -> CoreResult<()> {
         self.verify_principal(principal)?;
-        enforce_write_lint(WriteLintReport::from_violations(lint_text(
+        enforce_write_lint(&WriteLintReport::from_violations(lint_text(
             "document.body",
             body,
         )))?;
@@ -2165,7 +2165,7 @@ impl CoreService {
         personality: &str,
     ) -> CoreResult<spoke_schemas::RetainedRecord> {
         self.verify_principal(principal)?;
-        enforce_write_lint(lint_memory_write(&json!({ "text": personality }), None))?;
+        enforce_write_lint(&lint_memory_write(&json!({ "text": personality }), None))?;
         let personality = personality.trim();
         if personality.is_empty() {
             return Err(invalid_input(
@@ -2291,7 +2291,7 @@ impl CoreService {
             "structured": { "nexus_legacy": origin },
         });
         let extensions = capture_anchor_extensions(&session_id, &raw_digest);
-        enforce_write_lint(lint_memory_write(&content, Some(&extensions)))?;
+        enforce_write_lint(&lint_memory_write(&content, Some(&extensions)))?;
 
         let memory = self
             .character_memory_writer(principal, &character_id)

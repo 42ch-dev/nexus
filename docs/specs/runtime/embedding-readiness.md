@@ -101,17 +101,17 @@ Dependency posture (normative):
 
 - Allowed dependencies: workspace-pinned **`async-trait`** (trait shape, §4) and **`thiserror`** (`EmbeddingError`). Both are already workspace-pinned — no new external dependency.
 - **No `serde`** this iteration (§2); plain Rust types only.
-- The crate compiles and tests with **zero I/O**; no daemon route, no DB migration, no runtime caller this iteration. Index *storage* lands with the platform-era consumer; this crate owns the contract types + protocol logic.
+- The crate compiles and tests with **zero I/O**; no daemon route, no DB migration, no runtime caller executes `embed()` in OSS. `nexus-creator-memory` depends on `nexus-embedding` solely to bridge `EmbeddingIdentity` / `IndexVerdict` into `RetrievalReadiness` and to evict stale `memory_embedding_vectors` partitions; `NoEmbeddings` remains the sole in-repo implementation and no OSS CLI, config, or environment variable configures embeddings.
 
-### 6. Consumers (planned, not wired in )
+### 6. Consumers
 
-| Role | Authoritative store | Derived index | Status this iteration |
-|------|--------------------|---------------|------------------------|
+| Role | Authoritative store | Derived index | Current status |
+|------|--------------------|---------------|----------------|
 | Lore activation (DF-78, platform era) | World KB entries | World-scoped lore vector index | **Consumer (planned)** — contract only; no MCA / activation wiring |
-| Creator Memory | `memory_fragments` (`embedding_ref` seam reserved in `memory_item.rs`) | memory vector index | **Future consumer** — contract reusable; seam stays reserved, not wired |
-| OSS `NoEmbeddings` | — | — | **Seam occupant, not a consumer** — only in-repo impl; returns `Unavailable`; documents the OSS posture |
+| Creator Memory (`nexus-creator-memory`) | `memory_records` / `kb_key_blocks` (`embedding_ref` seam reserved in `memory_item.rs`) | `memory_embedding_vectors` | **Readiness bridge and eviction wired** — bridges `EmbeddingIdentity`/`IndexVerdict` to `RetrievalReadiness` and supports stale-partition eviction; zero OSS `embed()` execution |
+| OSS `NoEmbeddings` | — | — | **Seam occupant, not a consumer** — only in-repo impl; returns `Unavailable`; `RetrievalReadiness.vector` stays `Unavailable` in OSS |
 
-No additional consumer is in scope. CLI, daemon, and MCA paths must not call `embed()` this iteration.
+No additional consumer is in scope. OSS CLI, daemon, and MCA paths must not call `embed()`.
 
 ### 7. Non-goals
 

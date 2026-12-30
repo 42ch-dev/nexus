@@ -8,39 +8,48 @@
 //! transaction from the binding's slot so the workflow engine drives the same
 //! legs.
 
-#![cfg_attr(not(any(test, feature = "test-hooks")), allow(dead_code))]
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nexus_creator_memory::journal::EffectPublisher;
 use nexus_creator_memory::workflows::{
-    append_cognition_record, carrier_record_violation, carrier_records, page_fact,
-    to_mindcore_identity, vectors, AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState,
+    append_cognition_record, carrier_record_violation, carrier_records, pack_knowledge, page_fact,
+    query_terms, retrieval_readiness_from_verdict, to_mindcore_identity, tokenize, vectors,
+    verify_stamp, write_lint, AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState,
     CaptureOutcome, CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind,
-    DeliberateSnapshot, EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan,
-    MemoryAdapter, MemoryCandidate, MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest,
-    MemoryCaptureRequest, MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest,
-    MemoryRepository, MemoryStage, NexusEmbeddingIdentity, PageFact, PageVector, PageVectors,
-    PlacementScope, Principal, RecallSnapshot, ReceiptKey, ReceiptRead, ReceiptState, RecordFill,
-    RetainedRecord, ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId,
-    SpiError, SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
+    CompletenessFlags, DeliberateSnapshot, EmbeddingIdentity, FrameItem, KnowledgePack,
+    KnowledgePin, KnowledgeReadPlan, MemoryAdapter, MemoryCandidate,
+    MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest, MemoryCaptureRequest,
+    MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest, MemoryRepository,
+    MemoryStage, MindFrame, NexusEmbeddingIdentity, NexusNoEmbeddings, PageFact, PageVector,
+    PageVectors, PlacementScope, Principal, RecallSnapshot, ReceiptKey, ReceiptRead, ReceiptState,
+    RecordFill, RetainedRecord, ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact,
+    SpaceId, SpiError, SqliteMemoryRepository, TokenMeter, Watermark, WorkflowBinding,
+    WriteLintReport, CARRIER_NAMESPACE, MAX_QUERY_TERMS, WRITE_LINT_FAILED,
 };
 use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryRecord, KnowledgeOwnerRef};
+use nexus_knowledge::world_kb::store::{KnowledgeReadPolicy, KnowledgeReadScope};
 use nexus_local_db::kb_store::{
     cas_update_key_block_fields, get_knowledge_entry_in_tx, CasKeyBlockFieldUpdate,
 };
 use nexus_local_db::memory_workflows_store::{
-    append_cognition_record_in_tx, get_absorb_decision_in_tx, has_unsettled_memory_journal_in_tx,
-    insert_absorb_decision_in_tx, memory_journal_is_pending_in_tx, AbsorbDecisionRecord,
+    append_cognition_record_in_tx, get_absorb_decision_in_tx, get_scoped_knowledge_entry_in_tx,
+    has_unsettled_memory_journal_in_tx, insert_absorb_decision_in_tx,
+    list_caller_grant_revisions_in_tx, list_scoped_knowledge_entries_in_tx,
+    memory_journal_is_pending_in_tx, AbsorbDecisionRecord,
 };
 use nexus_local_db::LocalDbError;
 use nexus_spoke_adapter::conversion::{knowledge_record_to_spoke, spoke_to_knowledge_record};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use spoke_operations::spoke_schemas::KnowledgeEntry as SpokeKnowledgeEntry;
 use spoke_operations::{SpokeReject, SpokeRejectCode, SpokeResult};
 use sqlx::{Sqlite, Transaction};
 use tokio::sync::Mutex;
+
+/// BM25 scoring constants matching `MindCore` 0.6.2 frame ranking.
+const BM25_K1: f64 = 1.2;
+const BM25_B: f64 = 0.75;
 
 /// The Nexus binding for `MindCore`'s settlement workflows.
 ///
@@ -63,6 +72,11 @@ pub struct StagedIntent {
 
 struct BindingInner {
     adapter: MemoryAdapter,
+    /// Optional admitted `kb_key_blocks` read scope for scoped recall and
+    /// `MindFrame.fact_knowledge`.
+    knowledge_scope: Option<KnowledgeReadScope>,
+    /// Optional carrier entry id excluded from packable fact-knowledge output.
+    exclude_carrier_id: Option<String>,
     /// The caller's transaction while one workflow call is lent; `None` outside.
     lent: Mutex<Option<Transaction<'static, Sqlite>>>,
     /// Journal intents staged by absorb review/update on the lent transaction.
@@ -74,10 +88,35 @@ impl NexusWorkflowBinding {
         Self {
             inner: Arc::new(BindingInner {
                 adapter: MemoryAdapter::new(true),
+                knowledge_scope: None,
+                exclude_carrier_id: None,
                 lent: Mutex::new(None),
                 staged: std::sync::Mutex::new(Vec::new()),
             }),
         }
+    }
+
+    /// Construct a binding pinned to an admitted `kb_key_blocks` read scope.
+    #[must_use]
+    pub fn with_knowledge_scope(
+        scope: KnowledgeReadScope,
+        exclude_carrier_id: Option<String>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(BindingInner {
+                adapter: MemoryAdapter::new(true),
+                knowledge_scope: Some(scope),
+                exclude_carrier_id,
+                lent: Mutex::new(None),
+                staged: std::sync::Mutex::new(Vec::new()),
+            }),
+        }
+    }
+
+    /// The admitted `kb_key_blocks` read scope bound to this workflow handle, if any.
+    #[must_use]
+    pub fn knowledge_scope(&self) -> Option<&KnowledgeReadScope> {
+        self.inner.knowledge_scope.as_ref()
     }
 
     /// Lend the caller's transaction to the binding for one workflow call.
@@ -151,7 +190,31 @@ impl NexusWorkflowBinding {
         plan: &KnowledgeReadPlan,
     ) -> Result<RecallSnapshot, SpiError> {
         let records = self.authorized_page(tx, principal, request).await?;
-        let knowledge = pin_knowledge(plan)?;
+        let knowledge = if let Some(scope) = self.inner.knowledge_scope.as_ref() {
+            if plan.cursor.is_some() {
+                return Err(SpiError::Settlement(SpokeReject {
+                    code: SpokeRejectCode::CursorInvalid,
+                    message: "cursor continuation is not supported for scoped kb_key_blocks recall"
+                        .to_owned(),
+                    details: None,
+                }));
+            }
+            let (digest, _) = compute_scoped_snapshot(
+                tx,
+                &self.inner.adapter,
+                principal,
+                request.space_id.as_str(),
+                scope,
+                self.inner.exclude_carrier_id.as_deref(),
+            )
+            .await?;
+            KnowledgePin {
+                snapshot_digest: Some(digest),
+                after_entry_id: None,
+            }
+        } else {
+            pin_knowledge(plan)?
+        };
         Ok(RecallSnapshot { records, knowledge })
     }
 
@@ -231,7 +294,7 @@ impl NexusWorkflowBinding {
         expected: &SnapshotFact,
         fills: &[RecordFill],
         _plan: &KnowledgeReadPlan,
-        _knowledge_budget: usize,
+        knowledge_budget: usize,
     ) -> Result<KnowledgePack, SpiError> {
         let records = self.authorized_page(tx, principal, request).await?;
         if page_fact(&records) != expected.0 {
@@ -239,7 +302,32 @@ impl NexusWorkflowBinding {
                 "the authorized page moved while provider work ran; retry the recall",
             ));
         }
-        let knowledge = release_knowledge(expected)?;
+        let knowledge = if let Some(scope) = self.inner.knowledge_scope.as_ref() {
+            let (current_digest, packable) = compute_scoped_snapshot(
+                tx,
+                &self.inner.adapter,
+                principal,
+                request.space_id.as_str(),
+                scope,
+                self.inner.exclude_carrier_id.as_deref(),
+            )
+            .await?;
+            if expected.1.snapshot_digest.as_deref() != Some(current_digest.as_str()) {
+                return Err(revision_conflict(
+                    "the knowledge admission moved while provider work ran; retry the recall",
+                ));
+            }
+            let query = request.query.as_deref().unwrap_or("");
+            let ranked = rank_knowledge_records_lexically(packable, query);
+            let spoke_entries = ranked.into_iter().map(|(_, spoke)| spoke);
+            let (entries, tokens_used) = pack_knowledge(spoke_entries, knowledge_budget)?;
+            KnowledgePack {
+                entries,
+                tokens_used,
+            }
+        } else {
+            release_knowledge(expected)?
+        };
         // Cache-only: a refused identity hash and a refused vector write below
         // are both a miss, never a refused release.
         let identity_hash = identity
@@ -987,6 +1075,12 @@ impl NexusWorkflowBinding {
         if std::time::Instant::now() >= deadline {
             return Err(SpiError::DeadlineExceeded);
         }
+        let lint_violations = write_lint::lint_cognition_record(&record);
+        if !lint_violations.is_empty() {
+            return Err(SpiError::Settlement(write_lint_reject(
+                &WriteLintReport::from_violations(lint_violations),
+            )));
+        }
         match spoke_operations::validate_cognition_record(&record) {
             SpokeResult::Ok(()) => {}
             SpokeResult::Reject(reject) if reject.code == SpokeRejectCode::InvalidInput => {
@@ -1046,6 +1140,313 @@ impl NexusWorkflowBinding {
             &modules_json,
         )
         .await
+    }
+
+    /// Production controlled cognition append enforcing Write Lint, live
+    /// `basis.evidence` readability under caller grants and `scope`, live
+    /// `knowledge_write` space grant, unsettled-journal withholding, and single-tx
+    /// carrier CAS + `cognition_records`/`cognition_carrier_heads` append.
+    ///
+    /// # Errors
+    /// Propagates admission, withholding, lint, evidence, citation, conflict,
+    /// and storage refusals without mutating any row.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub async fn append_cognition_checked(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        subject_id: Option<&str>,
+        holder: &CognitionReference,
+        expected_carrier_revision: u64,
+        record: Value,
+        cited: &[CitedRecord],
+        scope: Option<&KnowledgeReadScope>,
+        deadline: std::time::Instant,
+    ) -> Result<u64, SpiError> {
+        validate_carrier_holder(holder)?;
+        if std::time::Instant::now() >= deadline {
+            return Err(SpiError::DeadlineExceeded);
+        }
+        let lint_violations = write_lint::lint_cognition_record(&record);
+        if !lint_violations.is_empty() {
+            return Err(SpiError::Settlement(write_lint_reject(
+                &WriteLintReport::from_violations(lint_violations),
+            )));
+        }
+        match spoke_operations::validate_cognition_record(&record) {
+            SpokeResult::Ok(()) => {}
+            SpokeResult::Reject(reject) if reject.code == SpokeRejectCode::InvalidInput => {
+                return Err(SpiError::InvalidInput(format!(
+                    "cognition record could not be appended: {}",
+                    reject.message
+                )))
+            }
+            SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+        }
+        if let Some(violation) = carrier_record_violation(&record, holder.id.as_str()) {
+            return Err(SpiError::InvalidInput(violation));
+        }
+        self.inner
+            .adapter
+            .require_space_grants(tx, principal, space_id, &["recall", "knowledge_write"])
+            .await?;
+        withhold_if_unsettled(tx, space_id, subject_id).await?;
+        self.revalidate_cited(tx, principal, space_id, cited)
+            .await?;
+
+        let mut evidence_violations = Vec::new();
+        for evidence in write_lint::cited_evidence(&record) {
+            match evidence.kind.as_str() {
+                "memory_record" => {
+                    let live = matches!(
+                        self.inner
+                            .adapter
+                            .get_record(
+                                tx,
+                                principal,
+                                serde_json::json!({
+                                    "space_id": space_id,
+                                    "record_id": evidence.id,
+                                }),
+                            )
+                            .await,
+                        SpokeResult::Ok(MemoryStage::Ready(ref body))
+                            if matches!(decode_record(body), Ok(RetainedRecord::LiveRecord(_)))
+                    );
+                    if !live {
+                        evidence_violations
+                            .push(write_lint::evidence_unavailable_violation(&evidence));
+                    }
+                }
+                "knowledge_entry" | "document" => {
+                    let admitted = if let Some(scope) = scope {
+                        get_scoped_knowledge_entry_in_tx(tx, &evidence.id, scope)
+                            .await
+                            .map_err(|error| {
+                                internal(format!(
+                                    "cited knowledge entry could not be verified: {error}"
+                                ))
+                            })?
+                            .is_some()
+                    } else {
+                        false
+                    };
+                    if !admitted {
+                        evidence_violations
+                            .push(write_lint::evidence_unavailable_violation(&evidence));
+                    }
+                }
+                _ => {
+                    evidence_violations.push(write_lint::evidence_unavailable_violation(&evidence));
+                }
+            }
+        }
+        if !evidence_violations.is_empty() {
+            return Err(SpiError::Settlement(write_lint_reject(
+                &WriteLintReport::from_violations(evidence_violations),
+            )));
+        }
+
+        let carrier_id = holder.id.as_str();
+        let stored = read_carrier(tx, carrier_id).await?;
+        let (stored, world_id) = bind_carrier(stored, carrier_id)?;
+        let prior_shape = append_prior_shape(stored.modules.as_ref());
+        let carrier = knowledge_record_to_spoke(&stored);
+        let updated = append_cognition_record(&carrier, record.clone()).map_err(|error| {
+            SpiError::InvalidInput(format!("cognition record could not be appended: {error}"))
+        })?;
+        let updated_record = spoke_to_knowledge_record(updated).map_err(|error| {
+            internal(format!(
+                "updated carrier {carrier_id} could not be converted back: {error}"
+            ))
+        })?;
+        let modules_json =
+            serde_json::to_string(updated_record.modules.as_ref().ok_or_else(|| {
+                internal(format!("updated carrier {carrier_id} carries no modules"))
+            })?)
+            .map_err(|error| {
+                internal(format!("carrier modules could not be serialized: {error}"))
+            })?;
+        let record_id = record
+            .get("record_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal("cognition record carries no record_id".to_owned()))?;
+        let payload = serde_json::to_string(&record).map_err(|error| {
+            internal(format!("cognition record could not be serialized: {error}"))
+        })?;
+        persist_cognition_append(
+            tx,
+            space_id,
+            carrier_id,
+            &world_id,
+            expected_carrier_revision,
+            record_id,
+            &payload,
+            prior_shape,
+            &modules_json,
+        )
+        .await
+    }
+
+    /// Assemble one `MindFrame` over a caller-borrowed read transaction with
+    /// scoped `kb_key_blocks` `fact_knowledge`, optional carrier `cognition`,
+    /// deterministic CJK+ASCII BM25 ranking, and honest OSS
+    /// `RetrievalReadiness` (`vector: Unavailable`).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub(crate) async fn read_mind_frame_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        subject_id: Option<&str>,
+        memory_request: Option<&MemoryRecallRequest>,
+        query_text: &str,
+        scope: &KnowledgeReadScope,
+        carrier_entry_id: Option<&str>,
+        budget: usize,
+        min_reserve: usize,
+    ) -> Result<MindFrame, SpiError> {
+        self.inner
+            .adapter
+            .require_space_grants(tx, principal, space_id, &["recall", "knowledge_read"])
+            .await?;
+        withhold_if_unsettled(tx, space_id, subject_id).await?;
+
+        let memory_records = match (subject_id, memory_request) {
+            (Some(_), Some(request)) => self.authorized_page(tx, principal, request).await?,
+            _ => Vec::new(),
+        };
+        let memory_snapshot = page_fact(&memory_records);
+
+        let (grant_snapshot, packable) = compute_scoped_snapshot(
+            tx,
+            &self.inner.adapter,
+            principal,
+            space_id,
+            scope,
+            carrier_entry_id,
+        )
+        .await?;
+        let knowledge_rev = packable
+            .iter()
+            .filter_map(|(record, _)| record.revision)
+            .max()
+            .unwrap_or(0);
+        let ranked = rank_knowledge_records_lexically(packable, query_text);
+
+        let usable_budget = budget.saturating_sub(min_reserve);
+        let mut used = 0usize;
+        let mut truncated = Vec::new();
+        let mut m2 = Vec::new();
+        for record in memory_records {
+            let RetainedRecord::LiveRecord(live) = record else {
+                continue;
+            };
+            let item = FrameItem::Memory {
+                record_id: live.record_id.as_str().to_owned(),
+                body: serde_json::to_value(&live.content).map_err(|error| {
+                    internal(format!("memory content serialize failed: {error}"))
+                })?,
+                version: live.revision.get(),
+                anchor: serde_json::to_value(&live.provenance).map_err(|error| {
+                    internal(format!("memory anchor serialize failed: {error}"))
+                })?,
+            };
+            let size = serde_json::to_string(&item)
+                .map_err(|error| internal(format!("frame item serialize failed: {error}")))?
+                .len();
+            if used.saturating_add(size) <= usable_budget {
+                used = used.saturating_add(size);
+                m2.push(item);
+            } else if let FrameItem::Memory { record_id, .. } = item {
+                truncated.push(record_id);
+            }
+        }
+
+        let mut fact_knowledge = Vec::new();
+        for (record, _spoke) in ranked {
+            let item = FrameItem::Knowledge {
+                collection: space_id.to_owned(),
+                entry_id: record.entry_id.clone(),
+                section_id: String::new(),
+                source_id: record.source_work_id.clone(),
+                quote_span: None,
+                version: record.revision,
+            };
+            let size = serde_json::to_string(&item)
+                .map_err(|error| internal(format!("frame item serialize failed: {error}")))?
+                .len();
+            if used.saturating_add(size) <= usable_budget {
+                used = used.saturating_add(size);
+                fact_knowledge.push(item);
+            } else {
+                truncated.push(record.entry_id);
+            }
+        }
+
+        let cognition = if let Some(carrier_id) = carrier_entry_id {
+            let stored = read_carrier(tx, carrier_id).await?;
+            let (stored, _) = bind_carrier(stored, carrier_id)?;
+            let revision = stored.revision.unwrap_or(0);
+            let carrier = knowledge_record_to_spoke(&stored);
+            let records = carrier_records(&carrier);
+            if records.is_empty() {
+                None
+            } else {
+                Some(serde_json::json!({
+                    "carrier_entry_id": carrier_id,
+                    "carrier_revision": revision,
+                    "records": records,
+                }))
+            }
+        } else {
+            None
+        };
+
+        let verdict = verify_stamp(
+            nexus_creator_memory::workflows::EmbeddingProvider::configured_identity(
+                &NexusNoEmbeddings,
+            ),
+            None,
+        );
+        let retrieval_readiness = retrieval_readiness_from_verdict(&verdict, true, truncated.len());
+
+        Ok(MindFrame {
+            m0: String::new(),
+            m1: Vec::new(),
+            m1_proc: Vec::new(),
+            m2,
+            m_delta: String::new(),
+            mod_hints: Vec::new(),
+            completeness_flags: CompletenessFlags {
+                truncated,
+                token_meter: TokenMeter {
+                    total: budget,
+                    min_reserve,
+                    m0: 0,
+                    m1_hard: 0,
+                    m1_proc: 0,
+                    m2: used,
+                    m_delta: 0,
+                    m2_remain: usable_budget.saturating_sub(used),
+                },
+                retrieval_readiness: Some(retrieval_readiness),
+                ..CompletenessFlags::default()
+            },
+            watermark: Watermark {
+                memory_snapshot,
+                memory_vectors: Vec::new(),
+                grant_snapshot,
+                knowledge_rev,
+                projection: Vec::new(),
+                document_heads: Vec::new(),
+                now: chrono::Utc::now(),
+            },
+            host_ext_keys: Vec::new(),
+            cognition,
+            fact_knowledge,
+        })
     }
 }
 
@@ -1287,6 +1688,203 @@ impl WorkflowBinding for NexusWorkflowBinding {
         )
         .await
     }
+}
+
+fn write_lint_reject(report: &WriteLintReport) -> SpokeReject {
+    let mut details = Map::new();
+    details.insert(
+        "code".to_owned(),
+        Value::String(WRITE_LINT_FAILED.to_owned()),
+    );
+    details.insert(
+        "violations".to_owned(),
+        serde_json::to_value(&report.violations).unwrap_or_else(|_| Value::Array(Vec::new())),
+    );
+    SpokeReject {
+        code: SpokeRejectCode::InvalidInput,
+        message: "write failed lint checks".to_owned(),
+        details: Some(details),
+    }
+}
+
+fn collect_json_strings<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(s) => out.push(s.as_str()),
+        Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for value in map.values() {
+                collect_json_strings(value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn knowledge_searchable_text(record: &KnowledgeEntryRecord) -> String {
+    let mut parts = Vec::new();
+    parts.push(record.canonical_name.as_str());
+    if let Some(body) = record.body.as_ref() {
+        if let Some(summary) = body.summary.as_deref() {
+            parts.push(summary);
+        }
+        if let Some(tags) = body.tags.as_ref() {
+            for tag in tags {
+                parts.push(tag.as_str());
+            }
+        }
+        if let Some(attrs) = body.attributes.as_ref() {
+            collect_json_strings(attrs, &mut parts);
+        }
+    }
+    parts.join(" ")
+}
+
+/// Deterministically rank admitted knowledge entries using `MindCore` 0.6.2's
+/// CJK+ASCII tokenizer and BM25 formula (`k1 = 1.2`, `b = 0.75`), breaking ties
+/// by `entry_id ASC`. Empty queries sort strictly by `entry_id ASC`.
+#[allow(clippy::cast_precision_loss)]
+fn rank_knowledge_records_lexically(
+    mut entries: Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)>,
+    query: &str,
+) -> Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)> {
+    if query.trim().is_empty() || entries.is_empty() {
+        entries.sort_by(|a, b| a.0.entry_id.cmp(&b.0.entry_id));
+        return entries;
+    }
+    let mut terms = query_terms(query);
+    terms.truncate(MAX_QUERY_TERMS);
+    if terms.is_empty() {
+        entries.sort_by(|a, b| a.0.entry_id.cmp(&b.0.entry_id));
+        return entries;
+    }
+    let documents: Vec<Vec<String>> = entries
+        .iter()
+        .map(|(record, _)| tokenize(&knowledge_searchable_text(record)))
+        .collect();
+    let count = documents.len() as f64;
+    let total_len: f64 = documents.iter().map(|doc| doc.len() as f64).sum();
+    let average = total_len / count;
+    let mut scores = vec![0.0_f64; documents.len()];
+    if average > 0.0 {
+        for term in &terms {
+            let matching = documents.iter().filter(|doc| doc.contains(term)).count() as f64;
+            let idf = ((count - matching + 0.5) / (matching + 0.5)).ln_1p();
+            for (index, document) in documents.iter().enumerate() {
+                let frequency = document.iter().filter(|token| *token == term).count() as f64;
+                if frequency == 0.0 {
+                    continue;
+                }
+                let length = document.len() as f64;
+                let denominator =
+                    BM25_K1.mul_add(BM25_B.mul_add(length / average, 1.0 - BM25_B), frequency);
+                scores[index] += idf * frequency * (BM25_K1 + 1.0) / denominator;
+            }
+        }
+    }
+    let mut indexed: Vec<(f64, (KnowledgeEntryRecord, SpokeKnowledgeEntry))> =
+        scores.into_iter().zip(entries).collect();
+    indexed.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1 .0.entry_id.cmp(&b.1 .0.entry_id))
+    });
+    indexed.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn scope_fingerprint(scope: &KnowledgeReadScope) -> Value {
+    let policy = match scope.policy() {
+        KnowledgeReadPolicy::ActorView => "actor_view",
+        KnowledgeReadPolicy::CreatorManagement => "creator_management",
+    };
+    let mut holders: Vec<&str> = scope
+        .authorized_holders()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    holders.sort_unstable();
+    let mut containers: Vec<(&str, &str)> = scope
+        .containers()
+        .iter()
+        .map(|container| (container.kind(), container.id()))
+        .collect();
+    containers.sort_unstable();
+    serde_json::json!({
+        "policy": policy,
+        "holder_entry_id": scope.holder_entry_id(),
+        "authorized_holders": holders,
+        "containers": containers,
+    })
+}
+
+fn is_spec_entry(record: &KnowledgeEntryRecord, spoke: &SpokeKnowledgeEntry) -> bool {
+    spoke.entry_type == "spec" || record.entry_id.starts_with("spec.")
+}
+
+async fn compute_scoped_snapshot(
+    tx: &mut Transaction<'_, Sqlite>,
+    adapter: &MemoryAdapter,
+    principal: &Principal,
+    space_id: &str,
+    scope: &KnowledgeReadScope,
+    exclude_carrier_id: Option<&str>,
+) -> Result<(String, Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)>), SpiError> {
+    adapter
+        .require_space_grants(tx, principal, space_id, &["knowledge_read"])
+        .await?;
+    let admitted = list_scoped_knowledge_entries_in_tx(tx, scope, None)
+        .await
+        .map_err(|error| {
+            internal(format!(
+                "scoped knowledge entries could not be read: {error}"
+            ))
+        })?;
+    let grant_revisions = list_caller_grant_revisions_in_tx(tx, space_id, principal_id(principal))
+        .await
+        .map_err(|error| internal(format!("caller grant revisions could not be read: {error}")))?;
+
+    let mut admitted_fingerprint = Vec::with_capacity(admitted.len());
+    let mut packable = Vec::with_capacity(admitted.len());
+    for record in admitted {
+        let body_digest = match record.body.as_ref() {
+            Some(body) => {
+                let body_val = serde_json::to_value(body).map_err(|error| {
+                    internal(format!("knowledge body could not be converted: {error}"))
+                })?;
+                match spoke_operations::jcs_sha256_hex(&body_val) {
+                    SpokeResult::Ok(hex) => hex,
+                    SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+                }
+            }
+            None => String::new(),
+        };
+        admitted_fingerprint.push(serde_json::json!({
+            "entry_id": record.entry_id,
+            "revision": record.revision.unwrap_or(0),
+            "updated_at": record.updated_at.as_deref().unwrap_or(""),
+            "body_digest": body_digest,
+        }));
+        let spoke = knowledge_record_to_spoke(&record);
+        if exclude_carrier_id == Some(record.entry_id.as_str()) || is_spec_entry(&record, &spoke) {
+            continue;
+        }
+        packable.push((record, spoke));
+    }
+
+    let payload = serde_json::json!({
+        "space_id": space_id,
+        "scope": scope_fingerprint(scope),
+        "entries": admitted_fingerprint,
+        "grants": grant_revisions,
+    });
+    let full_digest = match spoke_operations::jcs_sha256_hex(&payload) {
+        SpokeResult::Ok(hex) => hex,
+        SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+    };
+    let digest: String = full_digest.chars().take(32).collect();
+    Ok((digest, packable))
 }
 
 /// The Knowledge pin for a binding with no `MindCore` knowledge collection: the

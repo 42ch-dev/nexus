@@ -1,0 +1,1118 @@
+//! CP2 acceptance tests for the production `MindCore` settlement driver:
+//! per-leg short transactions, controlled `cognition_append`, scoped
+//! `kb_key_blocks` recall / `MindFrame.fact_knowledge`, and vector eviction.
+#![allow(clippy::too_many_lines)]
+
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use nexus_core::{CognitionAppendRequest, CoreError, CoreService, MindFrameAssemblyInput};
+use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
+use nexus_creator_memory::workflows::{
+    carrier_records, vectors, AbsorbCandidateOutcome, ChannelReadiness, CitedRecord,
+    CognitionReference, Embedder, EmbeddingIdentity, FrameItem, HostServices, KnowledgeReadPlan,
+    MemoryCaptureRequest, MemoryRecallRequest, MindCapabilities, NexusEmbeddingIdentity,
+    PolicyDecision, PolicyHook, Principal, Reasoner, RetrievalReadiness, SettlementDraft, SpiError,
+    StructuredReasonRequest, WorkflowBinding, WRITE_LINT_FAILED,
+};
+use nexus_knowledge::world_kb::knowledge_entry::KnowledgeOwnerRef;
+use nexus_knowledge::world_kb::store::KnowledgeReadScope;
+use nexus_local_db::kb_store::get_knowledge_entry_in_tx;
+use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
+use nexus_local_db::writer_protocol::GuardedPool;
+use nexus_spoke_adapter::conversion::knowledge_record_to_spoke;
+use serde_json::{json, Value};
+use spoke_operations::SpokeRejectCode;
+use sqlx::SqlitePool;
+use tempfile::TempDir;
+use tokio::sync::Notify;
+
+mod common;
+
+const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const LIMITED: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const OTHER_CREATOR: &str = "ctr_cccccccccccccccccccccccccccccccc";
+const SUBJECT: &str = "sbj_mindcore_prod_settlement";
+const WORLD: &str = "wld_mindcore_prod";
+const CARRIER: &str = "kb_prod_carrier";
+const HOLDER_SELF: &str = "hld_prod_self";
+const HOLDER_OTHER: &str = "hld_prod_other";
+const PROVIDER: &str = "nexus-test";
+const MODEL: &str = "fixed-hash";
+const VERSION: &str = "1";
+const DIM: usize = 2;
+
+fn dto<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("wire-valid payload")
+}
+
+fn admin() -> Principal {
+    dto(json!({ "principal_id": CREATOR, "extensions": {} }))
+}
+
+fn limited() -> Principal {
+    dto(json!({ "principal_id": LIMITED, "extensions": {} }))
+}
+
+fn carrier_ref(id: &str) -> CognitionReference {
+    dto(json!({
+        "kind": "knowledge_entry",
+        "id": id,
+        "namespace": "mindcore",
+    }))
+}
+
+fn test_identity() -> EmbeddingIdentity {
+    EmbeddingIdentity {
+        provider_id: PROVIDER.to_owned(),
+        model_id: MODEL.to_owned(),
+        model_version: VERSION.to_owned(),
+        dim: DIM,
+    }
+}
+
+fn nexus_identity(version: &str) -> NexusEmbeddingIdentity {
+    NexusEmbeddingIdentity {
+        provider_id: PROVIDER.to_owned(),
+        model_id: MODEL.to_owned(),
+        model_version: version.to_owned(),
+        dim: DIM,
+    }
+}
+
+struct Env {
+    _tmp: TempDir,
+    db_path: PathBuf,
+    _guard: GuardedPool,
+    pool: SqlitePool,
+    core: CoreService,
+    admin: Principal,
+}
+
+async fn seed_grant(pool: &SqlitePool, principal_id: &str, capabilities: &[&str]) {
+    let caps = serde_json::to_string(capabilities).expect("capabilities json");
+    let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query(
+        "INSERT INTO memory_grants \
+         (grant_id, space_id, subject_id, principal_id, capabilities_json, context_ids_json, \
+          shared_access, expires_at, revoked_at, revision, created_at) \
+         VALUES (?, ?, NULL, ?, ?, '[]', 1, NULL, NULL, 1, ?)",
+    )
+    .bind(format!("grt_prod_test_{principal_id}"))
+    .bind(LOCAL_SPACE_ID)
+    .bind(principal_id)
+    .bind(&caps)
+    .bind(&created_at)
+    .execute(pool)
+    .await
+    .expect("seed memory grant");
+}
+
+async fn setup() -> Env {
+    let common::TestHome {
+        _tmp: tmp,
+        user_home,
+        db_path,
+    } = common::seed_home(CREATOR, "default");
+    let (core, _active) = common::open_core(&user_home).await;
+    let (guard, pool) = common::live_write_pool(&db_path).await;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query(
+        "INSERT OR IGNORE INTO memory_spaces \
+         (space_id, display_name, authority_host_id, authority_generation, status, revision, created_at) \
+         VALUES (?, 'Local Space', 'local', 1, 'active', 1, ?)",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .expect("seed memory space");
+    sqlx::query(
+        "INSERT INTO memory_subjects \
+         (space_id, subject_id, kind_ns, kind_id, status, fenced_contexts_json, revision, created_at) \
+         VALUES (?, ?, NULL, NULL, 'active', '[]', 1, ?)",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(SUBJECT)
+    .bind(&now)
+    .execute(&pool)
+    .await
+    .expect("seed memory subject");
+    seed_grant(
+        &pool,
+        CREATOR,
+        &[
+            "recall",
+            "capture",
+            "review",
+            "knowledge_read",
+            "knowledge_write",
+        ],
+    )
+    .await;
+    seed_grant(&pool, LIMITED, &["recall", "knowledge_read"]).await;
+    Env {
+        _tmp: tmp,
+        db_path,
+        _guard: guard,
+        pool,
+        core,
+        admin: admin(),
+    }
+}
+
+async fn seed_world_and_carrier(pool: &SqlitePool) {
+    world_with(
+        pool,
+        WorldSeed::new(WORLD, CREATOR, "MindCore Prod", "mindcore-prod"),
+    )
+    .await;
+    sqlx::query(
+        "INSERT OR IGNORE INTO creators (creator_id, display_name, status, cached_at, data) \
+         VALUES (?, 'Other Creator', 'active', datetime('now'), '{}')",
+    )
+    .bind(OTHER_CREATOR)
+    .execute(pool)
+    .await
+    .expect("seed other creator");
+    sqlx::query(
+        "INSERT OR IGNORE INTO knowledge_holders (holder_entry_id, creator_id, created_at) \
+         VALUES (?, ?, datetime('now'))",
+    )
+    .bind(HOLDER_SELF)
+    .bind(CREATOR)
+    .execute(pool)
+    .await
+    .expect("seed self holder");
+    sqlx::query(
+        "INSERT OR IGNORE INTO knowledge_holders (holder_entry_id, creator_id, created_at) \
+         VALUES (?, ?, datetime('now'))",
+    )
+    .bind(HOLDER_OTHER)
+    .bind(OTHER_CREATOR)
+    .execute(pool)
+    .await
+    .expect("seed other holder");
+    let modules = json!({
+        "cognition": { "records": [], "world_facts": [], "extensions": {} }
+    });
+    sqlx::query(
+        "INSERT INTO kb_key_blocks \
+         (key_block_id, owner_kind, world_id, block_type, canonical_name, status, revision, \
+          body_json, created_at, modules_json, extensions_nexus_json) \
+         VALUES (?, 'world', ?, 'item', 'Prod Carrier', 'confirmed', 1, \
+                 '{\"summary\":\"cognition carrier\"}', datetime('now'), ?, '{}')",
+    )
+    .bind(CARRIER)
+    .bind(WORLD)
+    .bind(serde_json::to_string(&modules).expect("modules json"))
+    .execute(pool)
+    .await
+    .expect("seed carrier");
+}
+
+async fn seed_kb_entry(
+    pool: &SqlitePool,
+    id: &str,
+    name: &str,
+    summary: &str,
+    disclosure: Option<&str>,
+    holder_entry_id: Option<&str>,
+) {
+    let body = json!({ "summary": summary });
+    sqlx::query(
+        "INSERT INTO kb_key_blocks \
+         (key_block_id, owner_kind, world_id, holder_entry_id, disclosure, block_type, \
+          canonical_name, status, revision, body_json, created_at, extensions_nexus_json) \
+         VALUES (?, 'world', ?, ?, ?, 'item', ?, 'confirmed', 1, ?, datetime('now'), '{}')",
+    )
+    .bind(id)
+    .bind(WORLD)
+    .bind(holder_entry_id)
+    .bind(disclosure)
+    .bind(name)
+    .bind(serde_json::to_string(&body).expect("body json"))
+    .execute(pool)
+    .await
+    .expect("seed kb entry");
+}
+
+async fn seed_memory_record(pool: &SqlitePool, record_id: &str, text: &str, revision: i64) {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let content = serde_json::to_string(&json!({ "text": text })).expect("content json");
+    let provenance = serde_json::to_string(&json!({
+        "anchors": [],
+        "captured_at": now,
+        "captured_by": CREATOR,
+        "source_context_ids": [],
+    }))
+    .expect("provenance json");
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at, extensions_json) \
+         VALUES (?, ?, ?, 'nexus.custom', ?, 'shared', NULL, ?, \
+                 NULL, NULL, NULL, ?, ?, ?, '{}')",
+    )
+    .bind(record_id)
+    .bind(LOCAL_SPACE_ID)
+    .bind(SUBJECT)
+    .bind(&content)
+    .bind(&provenance)
+    .bind(revision)
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .expect("seed memory record");
+}
+
+fn recall_request(query: &str) -> MemoryRecallRequest {
+    dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "query": query,
+        "selection": { "mode": "subject_all" },
+        "budget": { "max_items": 10 },
+    }))
+}
+
+fn cognition_record(record_id: &str, note: &str, evidence: &Value) -> Value {
+    json!({
+        "kind": "belief",
+        "order": 1,
+        "record_id": record_id,
+        "holder": {
+            "kind": "knowledge_entry",
+            "id": CARRIER,
+            "namespace": "mindcore",
+        },
+        "target": {
+            "carrier": {
+                "kind": "knowledge_entry",
+                "id": "kb_public_cite",
+                "namespace": "mindcore",
+            },
+            "target_id": note,
+            "kind": "proposition",
+        },
+        "assessor": {
+            "kind": "knowledge_entry",
+            "id": CARRIER,
+            "namespace": "mindcore",
+        },
+        "assessor_role": "holder_self_report",
+        "basis": {
+            "kind": "evidence",
+            "evidence": evidence,
+        },
+        "assessment_context": { "context_id": "ctx_prod_gate" },
+        "effective_at": "2026-12-31T10:00:00Z",
+        "assessed_at": "2026-12-31T10:05:00Z",
+        "view": "current",
+        "q": {
+            "value": 0.6,
+            "assertion": "belief_attribution",
+            "method": "single_self_report",
+            "calibration": "uncalibrated",
+        },
+        "extensions": {},
+    })
+}
+
+struct SyncEmbedder {
+    identity: EmbeddingIdentity,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+    paused_once: AtomicBool,
+}
+
+#[async_trait]
+impl Embedder for SyncEmbedder {
+    fn identity(&self) -> Option<&EmbeddingIdentity> {
+        Some(&self.identity)
+    }
+
+    async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, SpiError> {
+        if !self.paused_once.swap(true, Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(texts.iter().map(|_| vec![1.0, 0.0]).collect())
+    }
+}
+
+struct SyncReasoner {
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+#[async_trait]
+impl Reasoner for SyncReasoner {
+    async fn reason_structured(
+        &self,
+        _request: StructuredReasonRequest<'_>,
+    ) -> Result<Value, SpiError> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(json!({ "action": "promote", "evidence_ids": [] }))
+    }
+}
+
+struct AutoSettlePolicy;
+
+#[async_trait]
+impl PolicyHook for AutoSettlePolicy {
+    async fn evaluate_settlement(
+        &self,
+        _draft: SettlementDraft<'_>,
+    ) -> Result<PolicyDecision, SpiError> {
+        Ok(PolicyDecision::AutoSettle)
+    }
+}
+
+#[tokio::test]
+async fn per_leg_recall_allows_concurrent_writer_and_revalidates() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_rec_1", "north gate opens at dawn", 1).await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_reval_1",
+        "North Gate",
+        "north gate guard schedule",
+        None,
+        None,
+    )
+    .await;
+
+    // Case 1: concurrent writer commits while embed_batch is paused AND bumps
+    // the recalled memory record's revision -> recall_context must report REVISION_CONFLICT.
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let embedder = SyncEmbedder {
+        identity: test_identity(),
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+        paused_once: AtomicBool::new(false),
+    };
+    let driver = env.core.settlement_driver().expect("settlement driver");
+    let engine = driver.workflows();
+    let request = recall_request("north gate");
+    let principal = env.admin.clone();
+
+    let entered_wait = entered.notified();
+    let mut recall_task = tokio::spawn(async move {
+        let services = HostServices::single_threaded();
+        let caps = MindCapabilities {
+            embedder: Some(&embedder),
+            reasoner: None,
+            router: None,
+            policy_hook: None,
+            services: &services,
+        };
+        engine
+            .recall_context(
+                &principal,
+                &request,
+                NonZeroUsize::new(4096).expect("budget"),
+                &caps,
+            )
+            .await
+    });
+
+    tokio::select! {
+        () = entered_wait => {}
+        res = &mut recall_task => {
+            panic!("recall_task exited before embed_batch: {res:?}");
+        }
+        () = tokio::time::sleep(Duration::from_secs(2)) => {
+            panic!("embed_batch entered timed out");
+        }
+    }
+
+    let write_start = Instant::now();
+    let mut tx = nexus_local_db::begin_immediate(&env.pool)
+        .await
+        .expect("concurrent writer must not hit SQLITE_BUSY");
+    sqlx::query("UPDATE memory_records SET revision = revision + 1 WHERE record_id = 'mem_rec_1'")
+        .execute(&mut *tx)
+        .await
+        .expect("bump memory revision");
+    tx.commit().await.expect("concurrent commit");
+    assert!(
+        write_start.elapsed() < Duration::from_secs(2),
+        "concurrent writer should commit promptly while embedder runs"
+    );
+
+    release.notify_one();
+    let err = recall_task
+        .await
+        .expect("recall task joined")
+        .expect_err("bumped memory revision must trigger REVISION_CONFLICT");
+    assert!(
+        matches!(
+            err,
+            SpiError::Settlement(ref r) if r.code == SpokeRejectCode::RevisionConflict
+        ),
+        "expected REVISION_CONFLICT for memory bump, got {err:?}"
+    );
+
+    // Case 2: concurrent writer bumps a scoped kb_key_blocks row while embedder runs ->
+    // recall_context with settlement_driver_with_scope must return REVISION_CONFLICT.
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+    let entered2 = Arc::new(Notify::new());
+    let release2 = Arc::new(Notify::new());
+    let embedder2 = SyncEmbedder {
+        identity: test_identity(),
+        entered: Arc::clone(&entered2),
+        release: Arc::clone(&release2),
+        paused_once: AtomicBool::new(false),
+    };
+    let scoped_driver = env
+        .core
+        .settlement_driver_with_scope(scope, Some(CARRIER.to_owned()))
+        .expect("scoped driver");
+    let scoped_engine = scoped_driver.workflows();
+    let request2 = recall_request("north gate");
+    let principal2 = env.admin.clone();
+
+    let entered_wait2 = entered2.notified();
+    let recall_task2 = tokio::spawn(async move {
+        let services = HostServices::single_threaded();
+        let caps = MindCapabilities {
+            embedder: Some(&embedder2),
+            reasoner: None,
+            router: None,
+            policy_hook: None,
+            services: &services,
+        };
+        scoped_engine
+            .recall_context(
+                &principal2,
+                &request2,
+                NonZeroUsize::new(4096).expect("budget"),
+                &caps,
+            )
+            .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), entered_wait2)
+        .await
+        .expect("second embed_batch entered");
+
+    let mut tx2 = nexus_local_db::begin_immediate(&env.pool)
+        .await
+        .expect("concurrent kb writer must not hit SQLITE_BUSY");
+    sqlx::query(
+        "UPDATE kb_key_blocks SET revision = revision + 1 WHERE key_block_id = 'kb_reval_1'",
+    )
+    .execute(&mut *tx2)
+    .await
+    .expect("bump kb revision");
+    tx2.commit().await.expect("concurrent kb commit");
+
+    release2.notify_one();
+    let err2 = tokio::time::timeout(Duration::from_secs(5), recall_task2)
+        .await
+        .expect("second recall task finished in time")
+        .expect("second recall task joined")
+        .expect_err("bumped kb revision must trigger REVISION_CONFLICT");
+    assert!(
+        matches!(
+            err2,
+            SpiError::Settlement(ref r) if r.code == SpokeRejectCode::RevisionConflict
+        ),
+        "expected REVISION_CONFLICT for kb bump, got {err2:?}"
+    );
+}
+
+#[tokio::test]
+async fn per_leg_absorb_allows_concurrent_writer_during_reasoner() {
+    let env = setup().await;
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let reasoner = SyncReasoner {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    };
+    let policy = AutoSettlePolicy;
+    let driver = env.core.settlement_driver().expect("settlement driver");
+    let engine = driver.workflows();
+    let principal = env.admin.clone();
+    let request: MemoryCaptureRequest = dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "content": { "text": "The east watch rotates at midnight." },
+        "capture_scope": { "visibility": "shared" },
+        "idempotency_key": "k-prod-absorb-concurrent",
+        "extensions": {
+            "mindcore": {
+                "provenance_kind": "manual_note",
+                "author_id": CREATOR,
+                "note": "prod settlement test",
+            }
+        },
+    }));
+
+    let entered_wait = entered.notified();
+    let absorb_task = tokio::spawn(async move {
+        let services = HostServices::single_threaded();
+        let caps = MindCapabilities {
+            embedder: None,
+            reasoner: Some(&reasoner),
+            router: None,
+            policy_hook: Some(&policy),
+            services: &services,
+        };
+        engine.absorb(&principal, &request, None, &caps).await
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), entered_wait)
+        .await
+        .expect("reason_structured entered");
+
+    let mut tx = nexus_local_db::begin_immediate(&env.pool)
+        .await
+        .expect("concurrent writer must not hit SQLITE_BUSY during reasoner");
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at, extensions_json) \
+         VALUES ('mem_concurrent_side', ?, ?, 'nexus.custom', '{\"text\":\"side write\"}', \
+                 'shared', NULL, '{\"anchors\":[]}', NULL, NULL, NULL, 1, datetime('now'), datetime('now'), '{}')",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(SUBJECT)
+    .execute(&mut *tx)
+    .await
+    .expect("concurrent insert");
+    tx.commit().await.expect("concurrent commit");
+
+    release.notify_one();
+    let outcomes = absorb_task
+        .await
+        .expect("absorb task joined")
+        .expect("absorb succeeds");
+    assert_eq!(outcomes.len(), 1);
+    let settled_id = match &outcomes[0] {
+        AbsorbCandidateOutcome::Settled { record_ids, .. } => record_ids[0].clone(),
+        other => panic!("expected settled record outcome, got {other:?}"),
+    };
+    let journal_state: String =
+        sqlx::query_scalar("SELECT state FROM memory_journal WHERE space_id = ? LIMIT 1")
+            .bind(LOCAL_SPACE_ID)
+            .fetch_one(&env.pool)
+            .await
+            .expect("journal row");
+    assert_eq!(journal_state, "applied");
+    let receipt_state: String = sqlx::query_scalar(
+        "SELECT status FROM memory_receipts WHERE space_id = ? AND op = 'memory.candidates.review' LIMIT 1",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .fetch_one(&env.pool)
+    .await
+    .expect("review receipt row");
+    assert_eq!(receipt_state, "committed");
+    let live_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_records WHERE space_id = ? AND record_id = ? AND tombstone_json IS NULL",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&settled_id)
+    .fetch_one(&env.pool)
+    .await
+    .expect("count live record");
+    assert_eq!(live_count, 1);
+}
+
+#[tokio::test]
+async fn production_cognition_append_enforces_lint_evidence_grants_and_cas() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_live_cite", "north gate watch log", 1).await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_public_cite",
+        "Gate Charter",
+        "public charter text",
+        None,
+        None,
+    )
+    .await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_private_other",
+        "Secret Order",
+        "private order for another holder",
+        Some("owner-private"),
+        Some(HOLDER_OTHER),
+    )
+    .await;
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+
+    // 1. Valid record citing live memory_record AND admitted knowledge_entry succeeds atomically.
+    let valid_record = cognition_record(
+        "cog_prod_1",
+        "Guard confirmed north gate watch.",
+        &json!([
+            { "kind": "memory_record", "id": "mem_live_cite", "namespace": "mindcore" },
+            { "kind": "knowledge_entry", "id": "kb_public_cite", "namespace": "nexus" },
+        ]),
+    );
+    let outcome = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 1,
+                record: valid_record,
+                cited: vec![CitedRecord {
+                    record_id: "mem_live_cite".to_owned(),
+                    revision: 1,
+                }],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect("valid cognition_append");
+    assert_eq!(outcome.record_id, "cog_prod_1");
+    assert_eq!(outcome.carrier_revision, 2);
+
+    let mut read_tx = env.pool.begin().await.expect("read tx");
+    let stored = get_knowledge_entry_in_tx(&mut read_tx, CARRIER)
+        .await
+        .expect("carrier row");
+    read_tx.rollback().await.ok();
+    let spoke = knowledge_record_to_spoke(&stored);
+    assert_eq!(carrier_records(&spoke).len(), 1);
+    let head_seq: i64 = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(CARRIER)
+    .fetch_one(&env.pool)
+    .await
+    .expect("head seq");
+    assert_eq!(head_seq, 1);
+
+    // 2. Secret leak in cognition record -> WRITE_LINT_FAILED, zero echo, zero writes.
+    let secret = "sk-proj-1234567890abcdefghijklmnop";
+    let secret_record = cognition_record(
+        "cog_prod_secret",
+        &format!("leaked key {secret}"),
+        &json!([{ "kind": "memory_record", "id": "mem_live_cite", "namespace": "mindcore" }]),
+    );
+    let secret_err = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 2,
+                record: secret_record,
+                cited: vec![],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect_err("secret must be rejected");
+    let display = format!("{secret_err}");
+    let debug = format!("{secret_err:?}");
+    assert!(display.contains(WRITE_LINT_FAILED), "got {display}");
+    assert!(display.contains("secret_leak"), "got {display}");
+    assert!(!display.contains(secret), "secret echoed in Display");
+    assert!(!debug.contains(secret), "secret echoed in Debug");
+
+    // 3. Missing memory_record in basis.evidence -> WRITE_LINT_FAILED (evidence_unavailable).
+    let missing_mem = cognition_record(
+        "cog_prod_missing_mem",
+        "citing missing memory",
+        &json!([{ "kind": "memory_record", "id": "mem_does_not_exist", "namespace": "mindcore" }]),
+    );
+    let err = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 2,
+                record: missing_mem,
+                cited: vec![],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect_err("missing memory evidence rejected");
+    assert!(format!("{err}").contains(WRITE_LINT_FAILED), "got {err}");
+    assert!(
+        format!("{err}").contains("evidence_unavailable"),
+        "got {err}"
+    );
+
+    // 4. Unauthorized private knowledge_entry in basis.evidence -> WRITE_LINT_FAILED (evidence_unavailable).
+    let private_kb = cognition_record(
+        "cog_prod_private_kb",
+        "citing unauthorized private entry",
+        &json!([{ "kind": "knowledge_entry", "id": "kb_private_other", "namespace": "nexus" }]),
+    );
+    let err = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 2,
+                record: private_kb,
+                cited: vec![],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect_err("private kb evidence rejected");
+    assert!(format!("{err}").contains(WRITE_LINT_FAILED), "got {err}");
+    assert!(
+        format!("{err}").contains("evidence_unavailable"),
+        "got {err}"
+    );
+
+    // 5. Principal without knowledge_write -> Forbidden, zero writes.
+    let valid_limited = cognition_record(
+        "cog_prod_limited",
+        "limited principal attempt",
+        &json!([{ "kind": "memory_record", "id": "mem_live_cite", "namespace": "mindcore" }]),
+    );
+    let err = env
+        .core
+        .cognition_append(
+            &limited(),
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 2,
+                record: valid_limited,
+                cited: vec![],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect_err("limited principal must be forbidden");
+    assert!(
+        matches!(err, CoreError::ForbiddenReason { .. }),
+        "expected ForbiddenReason, got {err:?}"
+    );
+
+    // 6. Stale expected_carrier_revision -> version_mismatch, zero writes.
+    let stale_rec = cognition_record(
+        "cog_prod_stale",
+        "stale carrier revision",
+        &json!([{ "kind": "memory_record", "id": "mem_live_cite", "namespace": "mindcore" }]),
+    );
+    let err = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 1,
+                record: stale_rec,
+                cited: vec![],
+                knowledge_scope: Some(scope),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect_err("stale revision must conflict");
+    assert!(
+        matches!(err, CoreError::ActorConflict { ref code, .. } if code == "version_mismatch"),
+        "expected version_mismatch, got {err:?}"
+    );
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(CARRIER)
+    .fetch_one(&env.pool)
+    .await
+    .expect("count cognition records");
+    assert_eq!(count, 1, "rejected appends must write zero rows");
+    let _ = env.db_path;
+}
+
+#[tokio::test]
+async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_frame_1", "north gate briefing", 1).await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_a_unrelated",
+        "South Market",
+        "南方市场 south market trade",
+        None,
+        None,
+    )
+    .await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_b_match",
+        "North Gate Guard",
+        "北门守卫 north gate patrol",
+        None,
+        None,
+    )
+    .await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_c_private_other",
+        "Private North Gate",
+        "北门守卫 secret north gate plan",
+        Some("owner-private"),
+        Some(HOLDER_OTHER),
+    )
+    .await;
+
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+
+    // Append one cognition record to the carrier so MindFrame.cognition is populated.
+    env.core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 1,
+                record: cognition_record(
+                    "cog_frame_1",
+                    "北门巡逻确认",
+                    &json!([{ "kind": "memory_record", "id": "mem_frame_1", "namespace": "mindcore" }]),
+                ),
+                cited: vec![CitedRecord {
+                    record_id: "mem_frame_1".to_owned(),
+                    revision: 1,
+                }],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect("seed carrier cognition");
+
+    // 1. recall_snapshot returns a 32-lowercase-hex KnowledgePin digest.
+    let driver = env
+        .core
+        .settlement_driver_with_scope(scope.clone(), Some(CARRIER.to_owned()))
+        .expect("scoped driver");
+    let pin_binding = driver.per_leg_binding();
+    let snap = pin_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("北门 north gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect("recall_snapshot");
+    let digest = snap
+        .knowledge
+        .snapshot_digest
+        .as_deref()
+        .expect("scoped snapshot digest");
+    assert_eq!(digest.len(), 32);
+    assert!(
+        digest
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "digest must be lowercase hex, got {digest}"
+    );
+
+    // 2. recall_context packs matching admitted entry first and never leaks private entry.
+    let services = HostServices::single_threaded();
+    let caps = MindCapabilities {
+        embedder: None,
+        reasoner: None,
+        router: None,
+        policy_hook: None,
+        services: &services,
+    };
+    let pack = driver
+        .workflows()
+        .recall_context(
+            &env.admin,
+            &recall_request("北门 north gate"),
+            NonZeroUsize::new(8192).expect("budget"),
+            &caps,
+        )
+        .await
+        .expect("scoped recall_context");
+    let packed_ids: Vec<&str> = pack.knowledge.iter().map(|e| e.entry_id.as_str()).collect();
+    assert_ne!(packed_ids, [] as [&str; 0]);
+    assert_eq!(packed_ids[0], "kb_b_match");
+    assert!(!packed_ids.contains(&"kb_c_private_other"));
+    assert!(!packed_ids.contains(&CARRIER));
+
+    // 3. assemble_mind_frame ranks CJK+ASCII query match first, excludes private/carrier rows,
+    // populates cognition, and reports honest OSS RetrievalReadiness.
+    let frame = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                memory_request: Some(recall_request("北门 north gate")),
+                query: "北门 north gate".to_owned(),
+                knowledge_scope: scope.clone(),
+                carrier_entry_id: Some(CARRIER.to_owned()),
+                budget: 16_384,
+                min_reserve: 512,
+            },
+        )
+        .await
+        .expect("assemble_mind_frame");
+    let fact_ids: Vec<&str> = frame
+        .fact_knowledge
+        .iter()
+        .filter_map(|item| match item {
+            FrameItem::Knowledge { entry_id, .. } => Some(entry_id.as_str()),
+            FrameItem::Memory { .. } => None,
+        })
+        .collect();
+    assert_eq!(fact_ids, vec!["kb_b_match", "kb_a_unrelated"]);
+    assert!(!frame
+        .completeness_flags
+        .truncated
+        .iter()
+        .any(|id| id == "kb_c_private_other"));
+    assert!(frame.cognition.is_some());
+    assert_eq!(
+        frame.completeness_flags.retrieval_readiness,
+        Some(RetrievalReadiness {
+            lexical: ChannelReadiness::Served,
+            vector: ChannelReadiness::Unavailable,
+            truncated: 0,
+        })
+    );
+
+    // 4. Empty query orders deterministically by entry_id ASC.
+    let empty_frame = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: None,
+                memory_request: None,
+                query: String::new(),
+                knowledge_scope: scope,
+                carrier_entry_id: Some(CARRIER.to_owned()),
+                budget: 16_384,
+                min_reserve: 512,
+            },
+        )
+        .await
+        .expect("empty query assemble_mind_frame");
+    let empty_ids: Vec<&str> = empty_frame
+        .fact_knowledge
+        .iter()
+        .filter_map(|item| match item {
+            FrameItem::Knowledge { entry_id, .. } => Some(entry_id.as_str()),
+            FrameItem::Memory { .. } => None,
+        })
+        .collect();
+    assert_eq!(empty_ids, vec!["kb_a_unrelated", "kb_b_match"]);
+}
+
+#[tokio::test]
+async fn production_vector_eviction_methods_work_without_test_hooks() {
+    let env = setup().await;
+    seed_memory_record(&env.pool, "mem_evict_1", "alpha", 1).await;
+    seed_memory_record(&env.pool, "mem_evict_2", "beta", 1).await;
+
+    let id_v1 = nexus_identity("v1");
+    let id_v2 = nexus_identity("v2");
+    let h1 = match vectors::identity_hash(
+        &id_v1.provider_id,
+        &id_v1.model_id,
+        &id_v1.model_version,
+        id_v1.dim,
+    ) {
+        spoke_operations::SpokeResult::Ok(h) => h,
+        spoke_operations::SpokeResult::Reject(r) => panic!("hash v1: {r:?}"),
+    };
+    let h2 = match vectors::identity_hash(
+        &id_v2.provider_id,
+        &id_v2.model_id,
+        &id_v2.model_version,
+        id_v2.dim,
+    ) {
+        spoke_operations::SpokeResult::Ok(h) => h,
+        spoke_operations::SpokeResult::Reject(r) => panic!("hash v2: {r:?}"),
+    };
+
+    let mut tx = nexus_local_db::begin_immediate(&env.pool)
+        .await
+        .expect("seed vectors tx");
+    let _ = vectors::upsert_record_vector(&mut *tx, "mem_evict_1", &h1, 1, &[1.0, 0.0]).await;
+    let _ = vectors::upsert_record_vector(&mut *tx, "mem_evict_2", &h1, 1, &[0.0, 1.0]).await;
+    let _ = vectors::upsert_record_vector(&mut *tx, "mem_evict_1", &h2, 1, &[0.5, 0.5]).await;
+    let _ = vectors::upsert_record_vector(&mut *tx, "mem_evict_2", &h2, 1, &[0.2, 0.8]).await;
+    tx.commit().await.expect("commit seeded vectors");
+
+    let evicted_id = env
+        .core
+        .evict_embedding_identity(&env.admin, &id_v1)
+        .await
+        .expect("evict_embedding_identity");
+    assert_eq!(evicted_id, 2);
+
+    let remaining_v2: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE identity_hash = ?")
+            .bind(&h2)
+            .fetch_one(&env.pool)
+            .await
+            .expect("count v2");
+    assert_eq!(remaining_v2, 2);
+
+    let evicted_rec = env
+        .core
+        .evict_record_vectors(&env.admin, "mem_evict_1")
+        .await
+        .expect("evict_record_vectors");
+    assert_eq!(evicted_rec, 1);
+
+    let remaining_other: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_embedding_vectors WHERE record_id = 'mem_evict_2' AND identity_hash = ?",
+    )
+    .bind(&h2)
+    .fetch_one(&env.pool)
+    .await
+    .expect("count remaining sibling");
+    assert_eq!(remaining_other, 1);
+}

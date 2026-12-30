@@ -191,7 +191,7 @@ pub async fn run(command: MemoryCommand, config: &CliConfig) -> Result<()> {
         MemoryCommand::Lint { content, json } => {
             let (report, output) = render_lint_check(&content, json);
             println!("{output}");
-            return finish_lint_report(&report);
+            finish_lint_report(&report)
         }
         MemoryCommand::Create {
             slug,
@@ -207,7 +207,7 @@ pub async fn run(command: MemoryCommand, config: &CliConfig) -> Result<()> {
             };
             let (report, output) = render_lint_check(&body, json);
             println!("{output}");
-            return finish_lint_report(&report);
+            finish_lint_report(&report)
         }
         MemoryCommand::Capture {
             pending_id,
@@ -235,7 +235,7 @@ pub async fn run(command: MemoryCommand, config: &CliConfig) -> Result<()> {
             let report = lint_memory_write(&content, Some(&extensions));
             let output = format_lint_report(&report, json);
             println!("{output}");
-            return finish_lint_report(&report);
+            finish_lint_report(&report)
         }
         other => {
             let creator_id = config.active_creator_id.as_deref().ok_or_else(|| {
@@ -1413,7 +1413,7 @@ mod tests {
     fn evaluate_lint_report_covers_clean_and_violation_shapes_without_secret_echo() {
         let (ok_report, ok_json) = render_lint_check("A clean memory note.", true);
         assert!(ok_report.ok);
-        assert!(ok_report.violations.is_empty());
+        assert_eq!(ok_report.violations, []);
         let parsed_ok: serde_json::Value = serde_json::from_str(&ok_json).expect("valid json");
         assert_eq!(parsed_ok["ok"], true);
 
@@ -1459,6 +1459,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // Single end-to-end CLI dry-run matrix without DB side effects.
     async fn lint_and_dry_run_execute_without_active_creator_or_db_write() {
         let tmp = tempfile::TempDir::new().expect("temp dir");
         let empty_config = CliConfig {

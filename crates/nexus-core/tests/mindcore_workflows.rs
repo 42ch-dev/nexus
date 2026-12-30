@@ -1839,8 +1839,8 @@ async fn vector_eviction_retires_identity_and_purges_record() {
     let binding = env.core.workflow_binding();
     let text_a = "The north tower stands.";
     let text_b = "The south tower stands.";
-    let (rec_a, rev_a) = create_record(&env, "k-evict-a", text_a).await;
-    let (rec_b, rev_b) = create_record(&env, "k-evict-b", text_b).await;
+    let (record_a, rev_a) = create_record(&env, "k-evict-a", text_a).await;
+    let (record_b, rev_b) = create_record(&env, "k-evict-b", text_b).await;
 
     let id_1 = NexusEmbeddingIdentity {
         provider_id: "nexus-platform".to_owned(),
@@ -1875,8 +1875,8 @@ async fn vector_eviction_retires_identity_and_purges_record() {
     // Seed 2 records under both identity partitions.
     let mut tx = begin_immediate(&env.pool).await;
     for (rec, rev, text, vec) in [
-        (rec_a.as_str(), rev_a, text_a, [1.0f32, 0.0]),
-        (rec_b.as_str(), rev_b, text_b, [0.0f32, 1.0]),
+        (record_a.as_str(), rev_a, text_a, [1.0f32, 0.0]),
+        (record_b.as_str(), rev_b, text_b, [0.0f32, 1.0]),
     ] {
         binding
             .fill_record_vectors(
@@ -1958,20 +1958,20 @@ async fn vector_eviction_retires_identity_and_purges_record() {
 
     // Purge record A: exactly 1 remaining row deleted; record B untouched.
     let purged = binding
-        .purge_record_vectors(&mut tx, &rec_a)
+        .purge_record_vectors(&mut tx, &record_a)
         .await
-        .expect("purge rec_a");
+        .expect("purge record_a");
     assert_eq!(purged, 1);
 
     let remaining_a: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE record_id = ?")
-            .bind(&rec_a)
+            .bind(&record_a)
             .fetch_one(&mut *tx)
             .await
             .unwrap();
     let remaining_b: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE record_id = ?")
-            .bind(&rec_b)
+            .bind(&record_b)
             .fetch_one(&mut *tx)
             .await
             .unwrap();

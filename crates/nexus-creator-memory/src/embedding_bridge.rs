@@ -47,6 +47,7 @@ pub fn from_mindcore_identity(identity: &mindcore_spi::EmbeddingIdentity) -> Emb
 
 /// Compute the `mindcore_sqlite::vectors::identity_hash` for a configured
 /// [`nexus_embedding::EmbeddingIdentity`], refusing unconfigured identities.
+#[must_use]
 pub fn mindcore_identity_hash(identity: &EmbeddingIdentity) -> SpokeResult<String> {
     if !identity.is_configured() {
         return spoke_reject(
