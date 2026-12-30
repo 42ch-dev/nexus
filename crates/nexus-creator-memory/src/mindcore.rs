@@ -73,7 +73,7 @@ const SOUL_INVALIDATION_KEY_PREFIX: &str = "soul_invalidation";
 /// `memory_provider_meta` key prefix for the durable recovery cursor.
 const RECOVERY_CURSOR_KEY_PREFIX: &str = "memory_recovery_cursor";
 
-/// The Nexus-owned `MemoryPort` implementation backed by mindcore 0.5.0.
+/// The Nexus-owned `MemoryPort` implementation backed by mindcore 0.6.2.
 pub struct MindcoreMemoryPort {
     pool: SqlitePool,
     adapter: MemoryAdapter,

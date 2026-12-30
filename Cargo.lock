@@ -91,9 +91,9 @@ dependencies = [
 
 [[package]]
 name = "agents-hub"
-version = "0.6.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4b182063067ccd590d74b8ef8dbc5cc0b5571cce8e991ebf7b5fc5feb9f8de8"
+checksum = "109445b4768542934046009116275821e896285945c6e7850ed048ecc0e58de3"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -107,6 +107,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",
+ "tracing",
  "win32job",
  "windows-sys 0.61.2",
 ]
@@ -4114,9 +4115,9 @@ checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
 
 [[package]]
 name = "mindcore-base"
-version = "0.5.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bbe2518c57a48024555f4c8de8631a5740c5542240fb86f06d22e08d8046a87"
+checksum = "11a8765d23fab37c5e0a06bfb358ff4173f3732cc106f120b3fd60f987e1010d"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4129,9 +4130,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-runtime"
-version = "0.5.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a646936aa1ff5d76ec7932762e36be9798ac89b53795f06fa611b5e730311985"
+checksum = "f2b39c2561c34bdd4f2e60a86697820b3e61ec71dd91322e509ce46506412bf7"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4155,9 +4156,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-spi"
-version = "0.5.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e3d1699459713cc0fc764b5a08942fe889e928a5839fff0a6aa55c33ad42f41"
+checksum = "9cce7dd006ca4a72a4d0c6b07b00c4360c3131eeca87a12b4056eab973e11aaf"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4173,9 +4174,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-sqlite"
-version = "0.5.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb9e7a9e9be13d4f2745022d97bf2d0a81453f0abdf0e1fdceacad804e23827f"
+checksum = "0f4a9910e986dd21b3a1592398e2137a5fcd3cd495252b0358a3841b78a74d59"
 dependencies = [
  "async-trait",
  "blake3",
@@ -6621,9 +6622,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-connect"
-version = "0.20.0"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c05bf42b6e2992f934cc22a790e38e6aa762b73921f48beda72b3a5a5b62e7d5"
+checksum = "c95ef37d7e7d517b1521531a20e783e38f2655420649c4002e1fc20d8a6a0f23"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6645,9 +6646,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-operations"
-version = "0.20.0"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dc5fd5806277d1c53a5fcdded1538a4b3512626d9b0edd68fb41f489cad0c38"
+checksum = "63c936696c623137a2c2bd9ee7b719bc8fd9cb04ba0586611e27d12595ae36b4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6661,9 +6662,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-schemas"
-version = "0.20.0"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "771d6b79417264aed6442f6f989358722a591156899488610d31bb9f2caec1f1"
+checksum = "f2c3ae988214f0e51cd2cb33d29a52bb6983cf64b464f3e12d2a945fb09dfb66"
 dependencies = [
  "chrono",
  "regress",

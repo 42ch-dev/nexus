@@ -1,4 +1,4 @@
-//! Nexus-owned `WorkflowBinding` over `MindCore` 0.5.0 settlement workflows.
+//! Nexus-owned `WorkflowBinding` over `MindCore` 0.6.2 settlement workflows.
 //!
 //! The binding holds no connection pool and never opens, finishes or aborts a
 //! transaction. The caller opens its own write transaction on the guarded

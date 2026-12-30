@@ -219,7 +219,7 @@ impl WireTurn {
         }
         let event = match result {
             Ok(outcome) => outcome_to_wire(&self.session_id, &self.op_id, outcome),
-            // agents-hub 0.6.0 maps the ACP `max_tokens` and `refusal` stop
+            // agents-hub 0.6.2 maps the ACP `max_tokens` and `refusal` stop
             // reasons to `Refused(Unsupported)` after the prompt is dispatched
             // (`acp/shared/mod.rs` `map_stop`). The retained contract classifies
             // those stop reasons as `incomplete`, never `failed`; without a
