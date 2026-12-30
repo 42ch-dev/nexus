@@ -1,4 +1,4 @@
-//! `MindCore` 0.5.0 workflow seam re-exports for Nexus consumers.
+//! `MindCore` 0.6.2 workflow seam re-exports for Nexus consumers.
 //!
 //! `nexus-core` never names a `mindcore-*` crate in its manifest: this module
 //! is the one re-export edge for the workflow trait, its DTOs and the storage

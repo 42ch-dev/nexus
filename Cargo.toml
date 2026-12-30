@@ -293,6 +293,10 @@ regress = "0.12"
 # checks, so nexus's mind-state producer emits the 0.20 source_anchor shape
 # (schema_version + source_id + extensions.nexus.event_id). The pins sit on
 # the `0.20` minor line so patches float; libp2p stays =0.57.1.
+# 0.20.0 → 0.20.2: skips retracted 0.20.1; restores 0.20.0 Rust API
+# compatibility (incl. two-arg `validate_mind_state` and `CommittedReceipt`),
+# retains closed-schema hello checks and frozen TS narrative exports.
+# libp2p stays =0.57.1.
 spoke-schemas = "0.20"
 spoke-operations = "0.20"
 # V1.148 P3 N-C0 (DF-72): spoke-connect — Connect Host facade (signed
@@ -318,15 +322,19 @@ spoke-operations = "0.20"
 # of every connect build; new normal deps (base64, chrono, getrandom, uuid,
 # serde_jcs); uniffi now optional (nexus enables neither ffi nor bindgen-cli);
 # remote_adapter public API and CapabilityTokenProof/Claims byte-identical.
+# 0.20.0 → 0.20.2: skips retracted 0.20.1; restores 0.20.0 Rust API
+# compatibility (incl. two-arg `validate_mind_state` and `CommittedReceipt`),
+# retains closed-schema hello checks and frozen TS narrative exports.
+# libp2p stays =0.57.1.
 spoke-connect = "0.20"
-# memory-mindcore-0.5 (D9): the four mindcore crates pinned to one release;
-# consumed only by `nexus-creator-memory`. 0.4.0 → 0.5.0 is the published
-# release carrying the gate.rs test-race fix; no breaking API change in the
-# four crates and no new SQLite schema migration since 0.4.0.
-mindcore-base = "0.5.0"
-mindcore-spi = "0.5.0"
-mindcore-sqlite = "0.5.0"
-mindcore-runtime = { version = "0.5.0", default-features = false, features = ["spoke"] }
+# Four mindcore crates pinned to one release; consumed only by
+# `nexus-creator-memory`. 0.5.0 → 0.6.2: zero-LLM `write_lint`, vector eviction
+# helpers, and `spoke 0.20.2` lockstep. No `mindcore-embed*`, no
+# `0028_knowledge_vectors.sql`.
+mindcore-base = "0.6.2"
+mindcore-spi = "0.6.2"
+mindcore-sqlite = "0.6.2"
+mindcore-runtime = { version = "0.6.2", default-features = false, features = ["spoke"] }
 # V1.148 P3 N-C0: libp2p — identity/PeerId/Multiaddr types for the
 # `nexus42 connect` CLI (ed25519 keypair + protobuf key serialization only).
 # V1.195 P4: 0.56.0 → 0.57.0 — lockstep with spoke-connect 0.14.1 (see the
@@ -349,11 +357,17 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # Agent harness implementation layer (discovery, supervision, process glue and
 # third-party SDK drivers). `agents-hub` is the sole SSOT for the local ACP and
 # native SDK edges; Nexus keeps its wire contracts and product semantics.
-agents-hub = { version = "0.6.0", default-features = false, features = [
+# 0.6.0 → 0.6.2: enables zero-dependency drivers (`omp-rpc`,
+# `omp-structured-shot`, `pi-rpc`) and `tracing`; `cli` stays off.
+agents-hub = { version = "0.6.2", default-features = false, features = [
     "acp",
     "claude",
     "codex",
     "dsh",
+    "omp-rpc",
+    "omp-structured-shot",
+    "pi-rpc",
+    "tracing",
 ] }
 napi = { version = "~3.18.0", default-features = false, features = [
     "napi8",

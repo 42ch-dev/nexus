@@ -68,7 +68,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 #### 2.1 In scope (this document is authoritative for)
 
 - Runtime architecture of the orchestration engine and capability registry.
-- Host-plane ACP boundary (`crates/nexus-core/src/host` over `agents-hub 0.6.0`) and its linkage matrix.
+- Host-plane ACP boundary (`crates/nexus-core/src/host` over `agents-hub 0.6.2`) and its linkage matrix.
 - Run-scoped Host session ownership and ACP transport boundary.
 - Preset bundle filesystem layout, YAML manifest schema, prompt reference semantics, loader mapping rules.
 - Adapter layer over `graph-flow`: trait boundary, SQLite `SessionStorage` impl contract, `Task` impls for the standard node kinds.
@@ -125,7 +125,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 
 | Crate                                             | New? | Links ACP SDK? | Purpose                                                                                    |
 | ------------------------------------------------- | ---- | -------------- | ------------------------------------------------------------------------------------------ |
-| `agents-hub 0.6.0` (external)                     | Dep  | Yes (internal) | Sole ACP/native-CLI harness implementation: ACP transport, owned-process lifecycle and drivers behind the `nexus-core` Host runtime |
+| `agents-hub 0.6.2` (external)                     | Dep  | Yes (internal) | Sole ACP/native-CLI harness implementation: ACP transport, owned-process lifecycle and drivers behind the `nexus-core` Host runtime |
 | `crates/nexus-orchestration`                      | New  | No             | graph-flow adapter, SQLite `SessionStorage`; capability trait/registry in `crates/nexus-capability`, preset loader in `crates/nexus-preset` |
 | `crates/nexus-daemon-runtime`                     | —    | No             | **Deleted** — former orchestration engine host, lifecycle HSM, `HostFacade` prompt executor, HTTP trigger/query. Current owners: engine/supervisor in `crates/nexus-orchestration`, host composition in `crates/nexus-core`, HTTP family in `apps/nexus-service` |
 | `apps/nexus42`                                    | Ext. | Yes (via host) | Interactive `acp run`; no schedule command groups (retained scheduling CLI surface: `creator works cron` declaration editing) |
@@ -1095,7 +1095,7 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `crates/nexus-orchestration`
 - `crates/nexus-preset`
 - `crates/nexus-core/src/host`
-- `agents-hub 0.6.0` (external dependency)
+- `agents-hub 0.6.2` (external dependency)
 - `apps/nexus42/src/cli.rs`
 - `apps/nexus42/Cargo.toml`
 - `apps/nexus-service`

@@ -802,6 +802,7 @@ assert_exactly_one nexus42 "" spoke-operations
 # agents-hub only — one agents-hub, one deepseek-harness-sdk, one stable-v1
 # ACP core.
 assert_exactly_one nexus42 "" agents-hub
+assert_features nexus42 "" agents-hub "acp,claude,codex,dsh,omp-rpc,omp-structured-shot,pi-rpc,tracing"
 assert_exactly_one nexus42 "" deepseek-harness-sdk
 assert_exactly_one nexus42 "" agent-client-protocol
 # Resolved set stays empty: agents-hub enables the SDK with
@@ -926,6 +927,7 @@ assert_features nexus-core-node "" nexus-core "compute,default,execution,nexus-c
 # factory composes resolves in the node cohort through agents-hub, which owns
 # the single transitive deepseek-harness-sdk edge.
 assert_exactly_one nexus-core-node "" agents-hub
+assert_features nexus-core-node "" agents-hub "acp,claude,codex,dsh,omp-rpc,omp-structured-shot,pi-rpc,tracing"
 assert_exactly_one nexus-core-node "" deepseek-harness-sdk
 
 # --- selected-edge feature evidence -----------------------------------------
