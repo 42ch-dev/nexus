@@ -16,6 +16,7 @@ use nexus_contracts::daemon_api::memory::{ReviewRequest, ReviewResponse};
 use nexus_core::{CoreService, MemoryRevision, Principal, RetainedRecord};
 use nexus_creator_memory::long_term_memory::slug_is_safe;
 use nexus_creator_memory::memory_item::MemoryKind;
+use nexus_creator_memory::workflows::{lint_memory_write, WriteLintReport, WRITE_LINT_FAILED};
 use std::io::Write;
 use std::str::FromStr;
 
@@ -23,6 +24,17 @@ use std::str::FromStr;
 pub enum MemoryCommand {
     /// List all long-term memories for current creator
     List,
+
+    /// Run deterministic Write Lint locally without touching the database
+    Lint {
+        /// Content text to lint
+        #[arg(long)]
+        content: String,
+
+        /// Emit machine-readable JSON (`WriteLintReport`) instead of human text
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 
     /// Create a new long-term memory
     Create {
@@ -36,6 +48,14 @@ pub enum MemoryCommand {
         /// Initial content (if empty, opens editor)
         #[arg(long)]
         content: Option<String>,
+
+        /// Validate and run Write Lint without writing or opening the database
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+
+        /// Emit machine-readable JSON (`WriteLintReport`) when used with `--dry-run`
+        #[arg(long, requires = "dry_run")]
+        json: bool,
     },
 
     /// Show a specific memory
@@ -130,8 +150,13 @@ pub enum MemoryCommand {
         #[arg(long)]
         created_at: Option<String>,
 
+        /// Validate and run Write Lint without writing or opening the database
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+
         /// Emit machine-readable JSON (the `CreatePendingReviewResponse`
-        /// DTO verbatim) instead of human text.
+        /// DTO verbatim, or `WriteLintReport` with `--dry-run`) instead of
+        /// human text.
         #[arg(long, default_value_t = false)]
         json: bool,
     },
@@ -162,24 +187,124 @@ pub enum PendingCommand {
 /// - The mapped core refusal (admission, `[not_found]` / `[forbidden]`,
 ///   storage) reaches the leaf
 pub async fn run(command: MemoryCommand, config: &CliConfig) -> Result<()> {
-    let creator_id = config.active_creator_id.as_deref().ok_or_else(|| {
-        crate::errors::CliError::Other(
-            "No active creator set. Run `nexus42 system identity use <id>` first.".to_string(),
-        )
-    })?;
-
     match command {
-        MemoryCommand::List => list(config, creator_id).await,
+        MemoryCommand::Lint { content, json } => {
+            let (report, output) = render_lint_check(&content, json);
+            println!("{output}");
+            finish_lint_report(&report)
+        }
         MemoryCommand::Create {
             slug,
             kind,
             content,
-        } => create(config, creator_id, &slug, &kind, content).await,
-        MemoryCommand::Show { slug } => show(config, creator_id, &slug).await,
-        MemoryCommand::Edit { slug } => edit(config, creator_id, &slug).await,
-        MemoryCommand::Delete { slug, force } => delete(config, creator_id, &slug, force).await,
-        direct => run_direct(direct, config, creator_id).await,
+            dry_run: true,
+            json,
+        } => {
+            validate_create_metadata(&slug, &kind)?;
+            let body = match content {
+                Some(body) => body,
+                None => open_editor_temp("Memory content", "")?,
+            };
+            let (report, output) = render_lint_check(&body, json);
+            println!("{output}");
+            finish_lint_report(&report)
+        }
+        MemoryCommand::Capture {
+            pending_id,
+            session_id,
+            world_id,
+            task_kind,
+            digest,
+            dry_run: true,
+            json,
+            ..
+        } => {
+            let report = nexus_core::preview_capture_pending_review(
+                &pending_id,
+                &session_id,
+                &digest,
+                task_kind.as_deref(),
+                world_id.as_deref(),
+            )
+            .map_err(map_core_error)?;
+            let output = format_lint_report(&report, json);
+            println!("{output}");
+            finish_lint_report(&report)
+        }
+        other => {
+            let creator_id = config.active_creator_id.as_deref().ok_or_else(|| {
+                crate::errors::CliError::Other(
+                    "No active creator set. Run `nexus42 system identity use <id>` first."
+                        .to_string(),
+                )
+            })?;
+
+            match other {
+                MemoryCommand::List => list(config, creator_id).await,
+                MemoryCommand::Create {
+                    slug,
+                    kind,
+                    content,
+                    dry_run: false,
+                    ..
+                } => create(config, creator_id, &slug, &kind, content).await,
+                MemoryCommand::Show { slug } => show(config, creator_id, &slug).await,
+                MemoryCommand::Edit { slug } => edit(config, creator_id, &slug).await,
+                MemoryCommand::Delete { slug, force } => {
+                    delete(config, creator_id, &slug, force).await
+                }
+                direct => run_direct(direct, config, creator_id).await,
+            }
+        }
     }
+}
+
+fn format_lint_report(report: &WriteLintReport, json: bool) -> String {
+    if json {
+        serde_json::to_string_pretty(report)
+            .unwrap_or_else(|_| format!("{{\"ok\":{},\"violations\":[]}}", report.ok))
+    } else if report.ok {
+        "ok".to_owned()
+    } else {
+        report
+            .violations
+            .iter()
+            .map(|v| format!("[{}] {}: {} ({})", v.field, v.rule, v.message, v.hint))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn render_lint_check(content: &str, json: bool) -> (WriteLintReport, String) {
+    let report = lint_memory_write(&serde_json::json!({ "text": content }), None);
+    let output = format_lint_report(&report, json);
+    (report, output)
+}
+
+fn finish_lint_report(report: &WriteLintReport) -> Result<()> {
+    if report.ok {
+        Ok(())
+    } else {
+        Err(CliError::Other(format!(
+            "{WRITE_LINT_FAILED}: {} violation(s)",
+            report.violations.len()
+        )))
+    }
+}
+
+fn validate_create_metadata(slug: &str, kind: &str) -> Result<()> {
+    if !slug_is_safe(slug) {
+        return Err(CliError::Other(format!(
+            "Invalid slug '{slug}': must not contain '..', '/', '\\\\', or control characters."
+        )));
+    }
+    if MemoryKind::from_str(kind).is_err() {
+        return Err(CliError::Other(format!(
+            "Invalid memory kind '{kind}'. Valid kinds: {}",
+            MemoryKind::all_as_strings().join(", ")
+        )));
+    }
+    Ok(())
 }
 
 /// Run one leaf on the shared direct-core seam and print its rendered outcome.
@@ -221,6 +346,7 @@ async fn run_direct(command: MemoryCommand, config: &CliConfig, creator_id: &str
                 task_kind,
                 digest,
                 created_at,
+                dry_run: _,
                 json,
             } => {
                 capture(
@@ -241,11 +367,12 @@ async fn run_direct(command: MemoryCommand, config: &CliConfig, creator_id: &str
                 .await
             }
             MemoryCommand::List
+            | MemoryCommand::Lint { .. }
             | MemoryCommand::Create { .. }
             | MemoryCommand::Show { .. }
             | MemoryCommand::Edit { .. }
             | MemoryCommand::Delete { .. } => {
-                unreachable!("the crud leaves are routed before the direct core opens")
+                unreachable!("the crud and lint leaves are routed before the direct core opens")
             }
         }
     }
@@ -367,17 +494,7 @@ async fn create(
     kind: &str,
     content: Option<String>,
 ) -> Result<()> {
-    if !slug_is_safe(slug) {
-        return Err(CliError::Other(format!(
-            "Invalid slug '{slug}': must not contain '..', '/', '\\\\', or control characters."
-        )));
-    }
-    if MemoryKind::from_str(kind).is_err() {
-        return Err(CliError::Other(format!(
-            "Invalid memory kind '{kind}'. Valid kinds: {}",
-            MemoryKind::all_as_strings().join(", ")
-        )));
-    }
+    validate_create_metadata(slug, kind)?;
     let body = match content {
         Some(body) => body,
         None => open_editor_temp("Memory content", "")?,
@@ -1184,5 +1301,318 @@ mod tests {
             "the slugless record must not be listed: {text}"
         );
         assert!(text.ends_with("2 memories"), "{text}");
+    }
+
+    #[derive(Debug, clap::Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    }
+
+    const TEST_SECRET: &str = "sk-cliSecretTokenValue1234567890";
+
+    #[test]
+    fn lint_subcommand_and_dry_run_flags_parse_with_clap() {
+        use clap::Parser;
+
+        let lint = TestCli::try_parse_from(["memory", "lint", "--content", "clean text", "--json"])
+            .expect("parse lint");
+        assert!(matches!(
+            lint.command,
+            MemoryCommand::Lint { content, json: true } if content == "clean text"
+        ));
+
+        let create = TestCli::try_parse_from([
+            "memory",
+            "create",
+            "my-note",
+            "--content",
+            "clean note",
+            "--dry-run",
+            "--json",
+        ])
+        .expect("parse create --dry-run --json");
+        assert!(matches!(
+            create.command,
+            MemoryCommand::Create {
+                ref slug,
+                content: Some(ref body),
+                dry_run: true,
+                json: true,
+                ..
+            } if slug == "my-note" && body == "clean note"
+        ));
+
+        let create_no_flags =
+            TestCli::try_parse_from(["memory", "create", "my-note", "--content", "clean note"])
+                .expect("parse create without dry-run or json");
+        assert!(matches!(
+            create_no_flags.command,
+            MemoryCommand::Create {
+                dry_run: false,
+                json: false,
+                ..
+            }
+        ));
+
+        let create_json_without_dry_run = TestCli::try_parse_from([
+            "memory",
+            "create",
+            "my-slug",
+            "--content",
+            "hello",
+            "--json",
+        ]);
+        assert!(
+            create_json_without_dry_run.is_err(),
+            "create --json without --dry-run must be rejected by clap"
+        );
+
+        let capture = TestCli::try_parse_from([
+            "memory",
+            "capture",
+            "--pending-id",
+            "p_1",
+            "--session-id",
+            "s_1",
+            "--digest",
+            "clean digest",
+            "--dry-run",
+            "--json",
+        ])
+        .expect("parse capture --dry-run");
+        assert!(matches!(
+            capture.command,
+            MemoryCommand::Capture {
+                ref pending_id,
+                ref session_id,
+                ref digest,
+                dry_run: true,
+                json: true,
+                ..
+            } if pending_id == "p_1" && session_id == "s_1" && digest == "clean digest"
+        ));
+    }
+
+    #[test]
+    fn evaluate_lint_report_covers_clean_and_violation_shapes_without_secret_echo() {
+        let (ok_report, ok_json) = render_lint_check("A clean memory note.", true);
+        assert!(ok_report.ok);
+        assert_eq!(ok_report.violations, []);
+        let parsed_ok: serde_json::Value = serde_json::from_str(&ok_json).expect("valid json");
+        assert_eq!(parsed_ok["ok"], true);
+
+        let (secret_report, secret_json) =
+            render_lint_check(&format!("token is {TEST_SECRET}"), true);
+        assert!(!secret_report.ok);
+        assert!(secret_report
+            .violations
+            .iter()
+            .any(|v| v.rule == "secret_leak"));
+        assert!(!secret_json.contains(TEST_SECRET));
+        let (_, secret_human) = render_lint_check(&format!("token is {TEST_SECRET}"), false);
+        assert!(!secret_human.contains(TEST_SECRET));
+        assert!(secret_human.contains("secret_leak"));
+
+        let (ctrl_report, _) = render_lint_check("prefix\x07suffix", false);
+        assert!(!ctrl_report.ok);
+        assert!(ctrl_report
+            .violations
+            .iter()
+            .any(|v| v.rule == "illegal_control_char"));
+
+        let (todo_report, _) = render_lint_check("TODO TBD", false);
+        assert!(!todo_report.ok);
+        assert!(todo_report
+            .violations
+            .iter()
+            .any(|v| v.rule == "placeholder_content"));
+
+        let (blank_report, _) = render_lint_check("   ", false);
+        assert!(!blank_report.ok);
+        assert!(blank_report
+            .violations
+            .iter()
+            .any(|v| v.rule == "blank_content"));
+
+        let (long_report, _) = render_lint_check(&"a".repeat(65_537), false);
+        assert!(!long_report.ok);
+        assert!(long_report
+            .violations
+            .iter()
+            .any(|v| v.rule == "text_too_long"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // Single end-to-end CLI dry-run matrix without DB side effects.
+    async fn lint_and_dry_run_execute_without_active_creator_or_db_write() {
+        let tmp = tempfile::TempDir::new().expect("temp dir");
+        let empty_config = CliConfig {
+            active_creator_id: None,
+            workspace_path: Some(tmp.path().to_path_buf()),
+            ..CliConfig::default()
+        };
+
+        // Lint clean succeeds with no creator / no DB.
+        run(
+            MemoryCommand::Lint {
+                content: "A completely clean memory.".to_owned(),
+                json: true,
+            },
+            &empty_config,
+        )
+        .await
+        .expect("lint clean succeeds without creator");
+
+        // Lint secret fails without echoing secret.
+        let err = run(
+            MemoryCommand::Lint {
+                content: format!("api_key={TEST_SECRET}"),
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("lint secret must fail");
+        assert!(err.to_string().contains("WRITE_LINT_FAILED"));
+        assert!(!err.to_string().contains(TEST_SECRET));
+
+        // Create --dry-run succeeds without creator / DB and rejects bad slug/kind/secret.
+        run(
+            MemoryCommand::Create {
+                slug: "dry-note".to_owned(),
+                kind: "custom".to_owned(),
+                content: Some("A clean dry-run note.".to_owned()),
+                dry_run: true,
+                json: true,
+            },
+            &empty_config,
+        )
+        .await
+        .expect("create dry-run clean succeeds");
+
+        let err = run(
+            MemoryCommand::Create {
+                slug: "../bad".to_owned(),
+                kind: "custom".to_owned(),
+                content: Some("clean".to_owned()),
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("create dry-run bad slug fails");
+        assert!(err.to_string().contains("Invalid slug"));
+
+        let err = run(
+            MemoryCommand::Create {
+                slug: "dry-secret".to_owned(),
+                kind: "custom".to_owned(),
+                content: Some(format!("token={TEST_SECRET}")),
+                dry_run: true,
+                json: true,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("create dry-run secret fails");
+        assert!(err.to_string().contains("WRITE_LINT_FAILED"));
+        assert!(!err.to_string().contains(TEST_SECRET));
+
+        // Capture --dry-run validates reserved prefix & lint without creator / DB.
+        run(
+            MemoryCommand::Capture {
+                pending_id: "pending_ok".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: Some("chapter".to_owned()),
+                digest: "A clean dry-run digest.".to_owned(),
+                created_at: None,
+                dry_run: true,
+                json: true,
+            },
+            &empty_config,
+        )
+        .await
+        .expect("capture dry-run clean succeeds");
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "run_reserved".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: "A clean digest.".to_owned(),
+                created_at: None,
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run reserved prefix fails");
+        assert!(err.to_string().contains("run_"));
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "pending_empty_digest".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: String::new(),
+                created_at: None,
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run empty digest fails");
+        assert!(err.to_string().contains("raw_digest"));
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "pending_blank_digest".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: "   ".to_owned(),
+                created_at: None,
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run blank digest fails lint");
+        assert!(err.to_string().contains("WRITE_LINT_FAILED"));
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "pending_secret".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: format!("secret={TEST_SECRET}"),
+                created_at: None,
+                dry_run: true,
+                json: true,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run secret fails");
+        assert!(err.to_string().contains("WRITE_LINT_FAILED"));
+        assert!(!err.to_string().contains(TEST_SECRET));
+
+        // No database or files were created under user_home.
+        assert!(
+            std::fs::read_dir(tmp.path())
+                .expect("read tmp")
+                .next()
+                .is_none(),
+            "read-only lint and dry-run must not write anything under user_home"
+        );
     }
 }

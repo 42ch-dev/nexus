@@ -40,6 +40,9 @@ use nexus_contracts::generated::daemon_api::memory::review_response::ReviewRespo
 use nexus_creator_memory::experience_aggregation::ExperienceEntry;
 use nexus_creator_memory::personality_sync::PERSONALITY_MEMORY_SLUG;
 use nexus_creator_memory::soul::SoulDocument;
+use nexus_creator_memory::workflows::{
+    lint_memory_write, lint_text, WriteLintReport, WRITE_LINT_FAILED,
+};
 use nexus_knowledge::world_kb::knowledge_entry::{
     validate_character_tom_belief_row, BeliefPropositionRaw, KnowledgeEntryRecord,
     KnowledgeOwnerRef,
@@ -175,6 +178,23 @@ fn capture_anchor_extensions(session_id: &str, raw_digest: &str) -> Value {
             "quote_span": { "start": 0, "end": raw_digest.len() },
         }
     })
+}
+
+fn format_write_lint_error(report: &WriteLintReport) -> String {
+    let details: Vec<String> = report
+        .violations
+        .iter()
+        .map(|v| format!("[{}] {}: {} ({})", v.field, v.rule, v.message, v.hint))
+        .collect();
+    format!("{WRITE_LINT_FAILED}: {}", details.join("; "))
+}
+
+fn enforce_write_lint(report: &WriteLintReport) -> CoreResult<()> {
+    if report.ok {
+        Ok(())
+    } else {
+        Err(invalid_input(format_write_lint_error(report)))
+    }
 }
 
 fn not_found(resource: &str, id: &str) -> CoreError {
@@ -1836,30 +1856,33 @@ impl CoreService {
             Some(&task_kind),
             world_id.as_deref(),
         )?;
+        let (mut content, extensions) = build_capture_payload(
+            &pending_id,
+            &session_id,
+            &raw_digest,
+            Some(&task_kind),
+            world_id.as_deref(),
+        );
+        if let Some(legacy) = content
+            .pointer_mut("/structured/nexus_legacy")
+            .and_then(Value::as_object_mut)
+        {
+            legacy.insert("creator_id".to_string(), json!(principal.creator_id()));
+            if let Some(created_at) = created_at {
+                legacy.insert("created_at".to_string(), json!(created_at));
+            }
+        }
+        enforce_write_lint(&lint_memory_write(&content, Some(&extensions)))?;
 
         let memory = self.creator_memory_writer(principal).await?;
         let digest = match spoke_operations::jcs_sha256_hex(&json!(pending_id)) {
             SpokeResult::Ok(digest) => digest,
             SpokeResult::Reject(reject) => return Err(memory_reject(&reject)),
         };
-        let mut legacy = json!({
-            "pending_id": pending_id.as_str(),
-            "session_id": session_id.as_str(),
-            "creator_id": principal.creator_id(),
-            "world_id": world_id.as_deref(),
-            "task_kind": task_kind.as_str(),
-            "raw_digest": raw_digest.as_str(),
-        });
-        if let Some(created_at) = created_at {
-            legacy["created_at"] = json!(created_at);
-        }
         let capture: spoke_schemas::MemoryCaptureRequest = map_wire(json!({
             "space_id": memory.port.space_id(),
             "subject_id": memory.subject_id.as_str(),
-            "content": {
-                "text": raw_digest.as_str(),
-                "structured": { "nexus_legacy": legacy },
-            },
+            "content": content,
             "capture_scope": { "visibility": "shared" },
             "source_context_ids": world_id.iter().collect::<Vec<_>>(),
             "anchors": [{
@@ -1867,7 +1890,7 @@ impl CoreService {
                 "schema_version": 1,
                 "extensions": {},
             }],
-            "extensions": capture_anchor_extensions(&session_id, &raw_digest),
+            "extensions": extensions,
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": format!("e4capture:{digest}"),
         }))?;
@@ -1927,6 +1950,9 @@ impl CoreService {
         body: &str,
     ) -> CoreResult<bool> {
         self.verify_principal(principal)?;
+        let memory_id = mint_creator_memory_id();
+        let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
+        enforce_write_lint(&lint_memory_write(&content, None))?;
         let memory = self.creator_memory_writer(principal).await?;
         if memory
             .memory_by_slug(principal.creator_id(), slug)
@@ -1935,8 +1961,6 @@ impl CoreService {
         {
             return Ok(false);
         }
-        let memory_id = mint_creator_memory_id();
-        let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
         memory
             .create_memory_record(
                 &namespaced_record_kind(kind),
@@ -1973,6 +1997,7 @@ impl CoreService {
         expected: Option<&MemoryRevision>,
     ) -> CoreResult<bool> {
         self.verify_principal(principal)?;
+        enforce_write_lint(&lint_memory_write(&json!({ "text": body }), None))?;
         let memory = self.creator_memory_writer(principal).await?;
         let Some(record) = memory.memory_by_slug(principal.creator_id(), slug).await? else {
             return Ok(false);
@@ -1983,6 +2008,7 @@ impl CoreService {
         }
         let (memory_id, kind, source_session_ids) = creator_memory_identity(&record);
         let content = creator_memory_content(slug, &kind, &memory_id, body, &source_session_ids);
+        enforce_write_lint(&lint_memory_write(&content, None))?;
         let identity = format!("{}@{}", revision.record_id, revision.revision);
         match memory
             .update_memory_record(
@@ -2063,6 +2089,10 @@ impl CoreService {
         expected_revision: Option<u64>,
     ) -> CoreResult<()> {
         self.verify_principal(principal)?;
+        enforce_write_lint(&WriteLintReport::from_violations(lint_text(
+            "document.body",
+            body,
+        )))?;
         let memory = self.creator_memory_writer(principal).await?;
         let identity = expected_revision.map_or_else(
             || "profile@new".to_string(),
@@ -2129,6 +2159,7 @@ impl CoreService {
         personality: &str,
     ) -> CoreResult<spoke_schemas::RetainedRecord> {
         self.verify_principal(principal)?;
+        enforce_write_lint(&lint_memory_write(&json!({ "text": personality }), None))?;
         let personality = personality.trim();
         if personality.is_empty() {
             return Err(invalid_input(
@@ -2237,10 +2268,6 @@ impl CoreService {
         let created_at = request.created_at.map(|instant| instant.to_rfc3339());
 
         validate_capture_input(&request, &raw_digest)?;
-
-        let memory = self
-            .character_memory_writer(principal, &character_id)
-            .await?;
         let mut origin = json!({
             "family": FAMILY_CHARACTER_PENDING_REVIEW,
             "pending_id": pending_id.as_str(),
@@ -2253,19 +2280,26 @@ impl CoreService {
         if let Some(created_at) = created_at.as_deref() {
             origin["created_at"] = json!(created_at);
         }
+        let content = json!({
+            "text": raw_digest.as_str(),
+            "structured": { "nexus_legacy": origin },
+        });
+        let extensions = capture_anchor_extensions(&session_id, &raw_digest);
+        enforce_write_lint(&lint_memory_write(&content, Some(&extensions)))?;
+
+        let memory = self
+            .character_memory_writer(principal, &character_id)
+            .await?;
         let capture: spoke_schemas::MemoryCaptureRequest = map_wire(json!({
             "space_id": memory.port.space_id(),
             "subject_id": memory.subject_id.as_str(),
-            "content": {
-                "text": raw_digest.as_str(),
-                "structured": { "nexus_legacy": origin },
-            },
+            "content": content,
             "capture_scope": binding_id.map_or_else(
                 || json!({ "visibility": "shared" }),
                 |binding| json!({ "visibility": "context", "context_id": binding }),
             ),
             "source_context_ids": binding_id.iter().collect::<Vec<_>>(),
-            "extensions": capture_anchor_extensions(&session_id, &raw_digest),
+            "extensions": extensions,
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": character_capture_key(&pending_id)?,
         }))?;
@@ -2784,6 +2818,59 @@ fn character_capture_key(pending_id: &str) -> CoreResult<String> {
         SpokeResult::Ok(digest) => Ok(format!("e4capture:character:{digest}")),
         SpokeResult::Reject(reject) => Err(memory_reject(&reject)),
     }
+}
+
+fn build_capture_payload(
+    pending_id: &str,
+    session_id: &str,
+    raw_digest: &str,
+    task_kind: Option<&str>,
+    world_id: Option<&str>,
+) -> (Value, Value) {
+    let resolved_task_kind = task_kind.unwrap_or("unknown");
+    let legacy = json!({
+        "pending_id": pending_id,
+        "session_id": session_id,
+        "world_id": world_id,
+        "task_kind": resolved_task_kind,
+        "raw_digest": raw_digest,
+    });
+    let content = json!({
+        "text": raw_digest,
+        "structured": { "nexus_legacy": legacy },
+    });
+    let extensions = capture_anchor_extensions(session_id, raw_digest);
+    (content, extensions)
+}
+
+/// Validate capture fields and run deterministic Write Lint over the exact
+/// capture payload and provenance extensions without opening any database.
+///
+/// # Errors
+/// Returns [`CoreError::ActorInput`] when capture field validation fails.
+pub fn preview_capture_pending_review(
+    pending_id: &str,
+    session_id: &str,
+    raw_digest: &str,
+    task_kind: Option<&str>,
+    world_id: Option<&str>,
+) -> CoreResult<WriteLintReport> {
+    let resolved_task_kind = task_kind.unwrap_or("unknown");
+    validate_capture_fields(
+        pending_id,
+        session_id,
+        raw_digest,
+        Some(resolved_task_kind),
+        world_id,
+    )?;
+    let (content, extensions) = build_capture_payload(
+        pending_id,
+        session_id,
+        raw_digest,
+        Some(resolved_task_kind),
+        world_id,
+    );
+    Ok(lint_memory_write(&content, Some(&extensions)))
 }
 
 /// The capture-field validation both memory bearers share (a Character capture

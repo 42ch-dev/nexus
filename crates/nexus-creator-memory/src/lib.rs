@@ -7,6 +7,7 @@
 //! legacy layout and bytes exactly.
 
 pub mod bearer;
+pub mod embedding_bridge;
 pub mod errors;
 pub mod experience_aggregation;
 pub mod journal;

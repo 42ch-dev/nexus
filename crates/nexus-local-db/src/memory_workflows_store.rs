@@ -4,9 +4,12 @@
 //! and `cognition_carrier_heads` SQL the workflow binding runs on the caller's
 //! transaction. Callers lend a `&mut Transaction`; this store owns the SQL.
 
+use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
+use nexus_knowledge::world_kb::store::KnowledgeReadScope;
 use sqlx::{Sqlite, Transaction};
 
 use crate::error::LocalDbError;
+use crate::kb_store::{selection_container_conjunct, selection_visibility_conjunct, KeyBlockRow};
 
 /// One persisted `memory_absorb_decisions` marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,4 +215,141 @@ pub async fn append_cognition_record_in_tx(
     .execute(&mut **tx)
     .await?;
     Ok(append_seq)
+}
+
+const SCOPED_KEY_BLOCK_SELECT: &str = "\
+SELECT
+  key_block_id, owner_kind, world_id, character_id,
+  actor_world_binding_id, holder_entry_id, disclosure,
+  block_type, canonical_name, status,
+  revision, body_json, source_anchor_json, created_from_command_id,
+  created_at, updated_at, source_work_id, source_chapter,
+  source_provenance_kind, extensions_nexus_json, modules_json
+FROM kb_key_blocks
+WHERE status NOT IN ('deleted', 'merged', 'deprecated')";
+
+/// Read every live `kb_key_blocks` row admitted by `scope`, ordered by
+/// `key_block_id ASC`, inside a caller-owned transaction.
+///
+/// Fail-closed: an empty container list returns an empty vec immediately.
+///
+/// # Errors
+///
+/// Returns [`LocalDbError::Sqlx`] on database failure and
+/// [`LocalDbError::ValidationError`] when a stored row fails to decode.
+pub async fn list_scoped_knowledge_entries_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    scope: &KnowledgeReadScope,
+    exclude_entry_id: Option<&str>,
+) -> Result<Vec<KnowledgeEntryRecord>, LocalDbError> {
+    if scope.containers().is_empty() {
+        return Ok(Vec::new());
+    }
+    let (containers_sql, containers_binds) = selection_container_conjunct(scope);
+    let (visibility_sql, visibility_binds) = selection_visibility_conjunct(scope);
+    let exclude_sql = if exclude_entry_id.is_some() {
+        " AND key_block_id <> ?"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "{SCOPED_KEY_BLOCK_SELECT}{containers_sql}{visibility_sql}{exclude_sql} \
+         ORDER BY key_block_id ASC"
+    );
+    // SAFETY: runtime query (not `query_as!`) because the `kb_key_blocks`
+    // governance columns are absent from the committed `.sqlx` offline cache
+    // and the conjunct clauses are dynamic. `sql` is built strictly from the
+    // constant `SCOPED_KEY_BLOCK_SELECT`, fixed parameterized SQL conjuncts
+    // from `selection_container_conjunct` and `selection_visibility_conjunct`,
+    // and a static exclusion clause (zero caller string interpolation; all
+    // values are bound via `?`). The row shape is the shared `KeyBlockRow`.
+    let mut query = sqlx::query_as::<_, KeyBlockRow>(sqlx::AssertSqlSafe(sql));
+    for bind in containers_binds {
+        query = query.bind(bind);
+    }
+    for bind in visibility_binds {
+        query = query.bind(bind);
+    }
+    if let Some(exclude) = exclude_entry_id {
+        query = query.bind(exclude);
+    }
+    let rows = query.fetch_all(&mut **tx).await?;
+    rows.into_iter()
+        .map(|row| {
+            row.to_record()
+                .map_err(|err| LocalDbError::ValidationError(err.to_string()))
+        })
+        .collect()
+}
+
+/// Read one live `kb_key_blocks` row if and only if it is admitted by `scope`,
+/// inside a caller-owned transaction.
+///
+/// Hidden, foreign, or deleted rows return `Ok(None)` (zero existence oracle).
+/// Fail-closed: an empty container list returns `Ok(None)` immediately.
+///
+/// # Errors
+///
+/// Returns [`LocalDbError::Sqlx`] on database failure and
+/// [`LocalDbError::ValidationError`] when a stored row fails to decode.
+pub async fn get_scoped_knowledge_entry_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    entry_id: &str,
+    scope: &KnowledgeReadScope,
+) -> Result<Option<KnowledgeEntryRecord>, LocalDbError> {
+    if scope.containers().is_empty() {
+        return Ok(None);
+    }
+    let (containers_sql, containers_binds) = selection_container_conjunct(scope);
+    let (visibility_sql, visibility_binds) = selection_visibility_conjunct(scope);
+    let sql =
+        format!("{SCOPED_KEY_BLOCK_SELECT}{containers_sql}{visibility_sql} AND key_block_id = ?");
+    // SAFETY: runtime query (not `query_as!`) because the `kb_key_blocks`
+    // governance columns are absent from the committed `.sqlx` offline cache
+    // and the conjunct clauses are dynamic. `sql` is built strictly from the
+    // constant `SCOPED_KEY_BLOCK_SELECT` plus fixed parameterized SQL
+    // conjuncts from `selection_container_conjunct` and
+    // `selection_visibility_conjunct` (zero caller string interpolation; all
+    // values are bound via `?`). The row shape is the shared `KeyBlockRow`.
+    let mut query = sqlx::query_as::<_, KeyBlockRow>(sqlx::AssertSqlSafe(sql));
+    for bind in containers_binds {
+        query = query.bind(bind);
+    }
+    for bind in visibility_binds {
+        query = query.bind(bind);
+    }
+    query = query.bind(entry_id);
+    let row = query.fetch_optional(&mut **tx).await?;
+    row.map(|row| {
+        row.to_record()
+            .map_err(|err| LocalDbError::ValidationError(err.to_string()))
+    })
+    .transpose()
+}
+
+/// Read all `(grant_id, revision)` pairs for a caller principal in `space_id`,
+/// ordered by `grant_id ASC`, inside a caller-owned transaction.
+///
+/// # Errors
+///
+/// Returns [`LocalDbError::Sqlx`] on database failure.
+pub async fn list_caller_grant_revisions_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    space_id: &str,
+    principal_id: &str,
+) -> Result<Vec<(String, i64)>, LocalDbError> {
+    // SAFETY: runtime query (not `query_as!`) follows `memory_workflows_store.rs`'s
+    // uniform convention because `memory_grants` (added after the committed
+    // `.sqlx` offline cache) is not present in `.sqlx/`. Static SQL with bound
+    // parameters only.
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT grant_id, revision FROM memory_grants \
+         WHERE space_id = ? AND principal_id = ? \
+         ORDER BY grant_id ASC",
+    )
+    .bind(space_id)
+    .bind(principal_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows)
 }

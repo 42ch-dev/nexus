@@ -29,6 +29,7 @@ pub mod host;
 mod knowledge;
 mod memory;
 mod memory_pipeline;
+mod memory_settlement;
 mod memory_workflows;
 #[cfg(feature = "operation-id")]
 pub mod operation_id;
@@ -108,15 +109,18 @@ pub use home::CoreHomeService;
 pub use host::HostHandle;
 pub use knowledge::QueueKbExtractParams;
 pub use memory::{
-    CharacterTomBeliefRow, CharacterTomListQuery, CharacterTomPage, CharacterTomRecordInput,
-    CharacterTomService, MemoryRevision,
+    preview_capture_pending_review, CharacterTomBeliefRow, CharacterTomListQuery, CharacterTomPage,
+    CharacterTomRecordInput, CharacterTomService, MemoryRevision,
 };
 /// The review-drain step-point a deterministic concurrency regression arms
 /// (NXM-5 Task 2 fix round 2, finding F1). Test builds only.
 #[cfg(feature = "test-hooks")]
 pub use memory::{MemoryReviewPause, MemoryReviewRendezvous};
-/// Test-only `MindCore` workflow binding surface (`test-hooks`).
-#[cfg(any(test, feature = "test-hooks"))]
+pub use memory_settlement::{
+    CognitionAppendOutcome, CognitionAppendRequest, MindFrameAssemblyInput, NexusSettlementDriver,
+    PerLegWorkflowBinding,
+};
+/// `MindCore` workflow binding surface.
 pub use memory_workflows::{NexusWorkflowBinding, StagedIntent};
 
 #[cfg(feature = "execution")]

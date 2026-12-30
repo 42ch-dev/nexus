@@ -70,6 +70,30 @@ pub enum IndexVerdict {
     Unavailable,
 }
 
+/// Fail-closed verification of a populate stamp against the *currently
+/// expected* embedding identity, before any vector read.
+#[must_use]
+pub fn verify_stamp(
+    expected: Option<&EmbeddingIdentity>,
+    stamp: Option<&PopulateStamp>,
+) -> IndexVerdict {
+    let Some(expected) = expected else {
+        return IndexVerdict::Unavailable;
+    };
+    let Some(stamp) = stamp else {
+        return IndexVerdict::Unavailable;
+    };
+    if !expected.matches(&stamp.identity) {
+        return IndexVerdict::RebuildRequired(RebuildReason::IdentityMismatch(IdentityMismatch {
+            changed: expected.differing_components(&stamp.identity),
+        }));
+    }
+    if !stamp.scope_complete {
+        return IndexVerdict::RebuildRequired(RebuildReason::IncompleteScope);
+    }
+    IndexVerdict::Usable
+}
+
 /// Fail-closed verification of a derived vector index against the *currently
 /// expected* embedding identity, before any vector read.
 ///
@@ -89,21 +113,7 @@ pub fn verify_index(
     expected: Option<&EmbeddingIdentity>,
     index: &DerivedIndexState,
 ) -> IndexVerdict {
-    let Some(expected) = expected else {
-        return IndexVerdict::Unavailable;
-    };
-    let Some(stamp) = &index.populate_stamp else {
-        return IndexVerdict::Unavailable;
-    };
-    if !expected.matches(&stamp.identity) {
-        return IndexVerdict::RebuildRequired(RebuildReason::IdentityMismatch(IdentityMismatch {
-            changed: expected.differing_components(&stamp.identity),
-        }));
-    }
-    if !stamp.scope_complete {
-        return IndexVerdict::RebuildRequired(RebuildReason::IncompleteScope);
-    }
-    IndexVerdict::Usable
+    verify_stamp(expected, index.populate_stamp.as_ref())
 }
 
 /// Shape check on a provider's output against the declared identity.
@@ -309,6 +319,38 @@ mod tests {
         assert_eq!(
             verify_vector_dimensions(&expected, &vectors),
             IndexVerdict::Usable
+        );
+    }
+
+    #[test]
+    fn verify_stamp_checks_provider_stamp_identity_and_scope() {
+        let expected = expected();
+        assert_eq!(verify_stamp(None, None), IndexVerdict::Unavailable);
+        assert_eq!(
+            verify_stamp(None, Some(&stamp(expected.clone(), true))),
+            IndexVerdict::Unavailable
+        );
+        assert_eq!(
+            verify_stamp(Some(&expected), None),
+            IndexVerdict::Unavailable
+        );
+        assert_eq!(
+            verify_stamp(Some(&expected), Some(&stamp(expected.clone(), true))),
+            IndexVerdict::Usable
+        );
+        assert_eq!(
+            verify_stamp(Some(&expected), Some(&stamp(expected.clone(), false))),
+            IndexVerdict::RebuildRequired(RebuildReason::IncompleteScope)
+        );
+        let other = EmbeddingIdentity {
+            model_version: "weights-3".to_owned(),
+            ..expected.clone()
+        };
+        assert_eq!(
+            verify_stamp(Some(&expected), Some(&stamp(other, true))),
+            IndexVerdict::RebuildRequired(RebuildReason::IdentityMismatch(IdentityMismatch {
+                changed: vec![IdentityComponent::ModelVersion],
+            }))
         );
     }
 }

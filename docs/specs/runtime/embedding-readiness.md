@@ -82,12 +82,17 @@ A derived vector index is **rebuildable data**; the authoritative store is the W
 #[async_trait]
 pub trait EmbeddingProvider: Send + Sync {
     fn identity(&self) -> &EmbeddingIdentity;
+    fn configured_identity(&self) -> Option<&EmbeddingIdentity> {
+        let id = self.identity();
+        id.is_configured().then_some(id)
+    }
     async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError>;
 }
 ```
 
 - **Async, object-safe.** The platform implementation is network-backed; a synchronous trait would be a stopgap the platform era would have to replace. `async_trait` is the workspace-pinned, repo-standard mechanism (used by `nexus-spoke-adapter`, `nexus-knowledge`, …), keeps the trait object-safe for `Arc<dyn EmbeddingProvider>` sharing, and adds no new external dependency. `Send + Sync` supertraits are required: the provider is shared across async daemon tasks.
-- **OSS ships `NoEmbeddings`** — the only implementation in this repo — returning `EmbeddingError::Unavailable`. It documents the OSS posture and lets consumers be written against the trait before the platform lands.
+- **`configured_identity()` default helper.** Returns `Some(self.identity())` when `self.identity().is_configured()` holds and `None` when unconfigured (including OSS `NoEmbeddings`), allowing readiness bridges and verifiers (`verify_stamp` / `verify_index`) to observe an absent provider without relying on sentinel fields.
+- **OSS ships `NoEmbeddings`** — the only implementation in this repo — returning `None` from `configured_identity()` and `EmbeddingError::Unavailable` from `embed()`. It documents the OSS posture and lets consumers be written against the trait before the platform lands.
 - **Platform injection point (no OSS config surface):** the platform constructs its provider and injects it as `Arc<dyn EmbeddingProvider>` at the **daemon composition root**, passing it into the moment-context-assembly / future memory consumers. Provider construction, credentials, endpoints, and model selection are owned **entirely platform-side**. The OSS config surface gains **nothing**: no config keys, no environment variables, no CLI flags, no docs referencing providers, API keys, provider URLs, or model downloads. When no platform injection exists, the constructed value is `NoEmbeddings`.
 - `dim` is part of identity; providers must not return vectors whose length ≠ declared `dim` (the verifier treats this as corruption → `RebuildRequired`).
 
@@ -101,17 +106,17 @@ Dependency posture (normative):
 
 - Allowed dependencies: workspace-pinned **`async-trait`** (trait shape, §4) and **`thiserror`** (`EmbeddingError`). Both are already workspace-pinned — no new external dependency.
 - **No `serde`** this iteration (§2); plain Rust types only.
-- The crate compiles and tests with **zero I/O**; no daemon route, no DB migration, no runtime caller this iteration. Index *storage* lands with the platform-era consumer; this crate owns the contract types + protocol logic.
+- The crate compiles and tests with **zero I/O**; no daemon route, no DB migration, no runtime caller executes `embed()` in OSS. `nexus-creator-memory` depends on `nexus-embedding` solely to bridge `EmbeddingIdentity` / `IndexVerdict` into `RetrievalReadiness` and to evict stale `memory_embedding_vectors` partitions; `NoEmbeddings` remains the sole in-repo implementation and no OSS CLI, config, or environment variable configures embeddings.
 
-### 6. Consumers (planned, not wired in )
+### 6. Consumers
 
-| Role | Authoritative store | Derived index | Status this iteration |
-|------|--------------------|---------------|------------------------|
+| Role | Authoritative store | Derived index | Current status |
+|------|--------------------|---------------|----------------|
 | Lore activation (DF-78, platform era) | World KB entries | World-scoped lore vector index | **Consumer (planned)** — contract only; no MCA / activation wiring |
-| Creator Memory | `memory_fragments` (`embedding_ref` seam reserved in `memory_item.rs`) | memory vector index | **Future consumer** — contract reusable; seam stays reserved, not wired |
-| OSS `NoEmbeddings` | — | — | **Seam occupant, not a consumer** — only in-repo impl; returns `Unavailable`; documents the OSS posture |
+| Creator Memory (`nexus-creator-memory`) | `memory_records` / `kb_key_blocks` (`embedding_ref` seam reserved in `memory_item.rs`) | `memory_embedding_vectors` | **Readiness bridge and eviction wired** — bridges `EmbeddingIdentity`/`IndexVerdict` to `RetrievalReadiness` and supports stale-partition eviction; zero OSS `embed()` execution |
+| OSS `NoEmbeddings` | — | — | **Seam occupant, not a consumer** — only in-repo impl; returns `Unavailable`; `RetrievalReadiness.vector` stays `Unavailable` in OSS |
 
-No additional consumer is in scope. CLI, daemon, and MCA paths must not call `embed()` this iteration.
+No additional consumer is in scope. OSS CLI, daemon, and MCA paths must not call `embed()`.
 
 ### 7. Non-goals
 

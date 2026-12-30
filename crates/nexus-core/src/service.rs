@@ -428,14 +428,14 @@ impl CoreService {
         &self.inner.pool
     }
 
-    /// The Nexus `WorkflowBinding` for `MindCore`'s settlement workflows, for
-    /// crate-external integration tests only.
+    /// The Nexus `WorkflowBinding` for `MindCore`'s settlement workflows.
     ///
-    /// The binding holds no connection pool: the caller opens its own write
+    /// The binding holds no connection pool: the caller opens its own
     /// transaction on the guarded workspace pool, lends it for the workflow
-    /// call, and keeps its completion boundary. Compiled out of a production
-    /// build like [`Self::pool`]; its consumers are the test slice only.
-    #[cfg(any(test, feature = "test-hooks"))]
+    /// call, and keeps its completion boundary. Production callers should use
+    /// [`Self::settlement_driver`] (or [`Self::settlement_driver_with_scope`])
+    /// for per-leg short transactions that never hold SQLite's write lock
+    /// across provider or publication I/O.
     #[must_use]
     pub fn workflow_binding(&self) -> crate::NexusWorkflowBinding {
         crate::NexusWorkflowBinding::new()

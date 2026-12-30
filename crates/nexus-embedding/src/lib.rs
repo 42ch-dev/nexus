@@ -8,9 +8,10 @@
 //! here.
 //!
 //! This crate owns the contract types + protocol logic only — it compiles and
-//! tests with zero I/O. No daemon route, no DB migration, no runtime caller
-//! this iteration; index *storage* lands with the first platform-era
-//! consumer. Normative spec: `docs/specs/runtime/embedding-readiness.md`.
+//! tests with zero I/O. `nexus-creator-memory` bridges readiness reporting and
+//! vector-cache eviction against this contract, while OSS executes zero
+//! `embed()` calls (`NoEmbeddings` only). Normative spec:
+//! `docs/specs/runtime/embedding-readiness.md`.
 
 mod identity;
 mod protocol;
@@ -18,7 +19,7 @@ mod provider;
 
 pub use identity::{EmbeddingIdentity, IdentityComponent};
 pub use protocol::{
-    verify_index, verify_vector_dimensions, DerivedIndexState, IdentityMismatch, IndexRecord,
-    IndexVerdict, PopulateStamp, RebuildReason,
+    verify_index, verify_stamp, verify_vector_dimensions, DerivedIndexState, IdentityMismatch,
+    IndexRecord, IndexVerdict, PopulateStamp, RebuildReason,
 };
 pub use provider::{EmbeddingError, EmbeddingProvider, NoEmbeddings};
