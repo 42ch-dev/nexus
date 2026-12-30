@@ -727,7 +727,7 @@ async fn production_cognition_append_enforces_lint_evidence_grants_and_cas() {
         &format!("leaked key {secret}"),
         &json!([{ "kind": "memory_record", "id": "mem_live_cite", "namespace": "mindcore" }]),
     );
-    let secret_err = env
+    let lint_err = env
         .core
         .cognition_append(
             &env.admin,
@@ -744,10 +744,16 @@ async fn production_cognition_append_enforces_lint_evidence_grants_and_cas() {
         )
         .await
         .expect_err("secret must be rejected");
-    let display = format!("{secret_err}");
-    let debug = format!("{secret_err:?}");
-    assert!(display.contains(WRITE_LINT_FAILED), "got {display}");
-    assert!(display.contains("secret_leak"), "got {display}");
+    let display = format!("{lint_err}");
+    let debug = format!("{lint_err:?}");
+    assert!(
+        display.contains(WRITE_LINT_FAILED),
+        "expected WRITE_LINT_FAILED in Display"
+    );
+    assert!(
+        display.contains("secret_leak"),
+        "expected secret_leak rule in Display"
+    );
     assert!(!display.contains(secret), "secret echoed in Display");
     assert!(!debug.contains(secret), "secret echoed in Debug");
 
