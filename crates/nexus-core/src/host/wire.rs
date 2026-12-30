@@ -681,7 +681,7 @@ mod tests {
             ));
         });
 
-        let events = subscriber.events.lock().expect("capture lock");
+        let events = subscriber.events.lock().expect("capture lock").clone();
         let usage_events: Vec<&RecordedEvent> = events
             .iter()
             .filter(|event| event.target == "nexus_core::host::usage")
@@ -717,7 +717,7 @@ mod tests {
             ProviderHostEvent::OpFailed(ref failed) if failed.error_category == "protocol_error"
         ));
 
-        let events = subscriber.events.lock().expect("capture lock");
+        let events = subscriber.events.lock().expect("capture lock").clone();
         let logged = events
             .iter()
             .find(|entry| entry.target == "nexus_core::host::wire")

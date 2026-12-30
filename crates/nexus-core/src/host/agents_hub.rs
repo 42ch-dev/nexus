@@ -3220,7 +3220,7 @@ mod tests {
             .iter()
             .find(|entry| entry.id == session_id)
             .expect("session row");
-        assert!(session.active_op_ids.is_empty());
+        assert_eq!(session.active_op_ids, Vec::<HostOperationId>::new());
         assert!(!mock.cancelled.load(Ordering::SeqCst));
     }
 
@@ -3326,6 +3326,48 @@ mod tests {
         }
     }
 
+    type CapturedTraceEvents = Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>;
+
+    struct LifecycleCaptureVisitor(Vec<(String, String)>);
+    impl tracing::field::Visit for LifecycleCaptureVisitor {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.push((field.name().to_owned(), value.to_owned()));
+        }
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0.push((field.name().to_owned(), value.to_string()));
+        }
+        fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+            self.0.push((field.name().to_owned(), value.to_string()));
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push((field.name().to_owned(), format!("{value:?}")));
+        }
+    }
+
+    struct LifecycleCaptureSubscriber {
+        events: CapturedTraceEvents,
+    }
+    impl tracing::Subscriber for LifecycleCaptureSubscriber {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut visitor = LifecycleCaptureVisitor(Vec::new());
+            event.record(&mut visitor);
+            self.events
+                .lock()
+                .expect("lock")
+                .push((event.metadata().target().to_owned(), visitor.0));
+        }
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
     #[tokio::test]
     #[serial_test::serial]
     async fn agents_hub_tracing_open_and_close_emit_closed_set_events_without_secret_echo() {
@@ -3336,55 +3378,15 @@ mod tests {
         let (runtime, provider_id) = probed_runtime(&root, ProbeDriver::ready());
         let session_owner = owner("creator-a", &root);
 
-        struct CaptureVisitor(Vec<(String, String)>);
-        impl tracing::field::Visit for CaptureVisitor {
-            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                self.0.push((field.name().to_owned(), value.to_owned()));
-            }
-            fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-                self.0.push((field.name().to_owned(), value.to_string()));
-            }
-            fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
-                self.0.push((field.name().to_owned(), value.to_string()));
-            }
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                self.0.push((field.name().to_owned(), format!("{value:?}")));
-            }
-        }
-        struct CaptureSubscriber {
-            events: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
-        }
-        impl tracing::Subscriber for CaptureSubscriber {
-            fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
-                true
-            }
-            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-                tracing::span::Id::from_u64(1)
-            }
-            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {
-            }
-            fn event(&self, event: &tracing::Event<'_>) {
-                let mut visitor = CaptureVisitor(Vec::new());
-                event.record(&mut visitor);
-                self.events
-                    .lock()
-                    .expect("lock")
-                    .push((event.metadata().target().to_owned(), visitor.0));
-            }
-            fn enter(&self, _span: &tracing::span::Id) {}
-            fn exit(&self, _span: &tracing::span::Id) {}
-        }
-
         let events = Arc::new(Mutex::new(Vec::new()));
-        let dispatch = tracing::Dispatch::new(CaptureSubscriber {
+        let dispatch = tracing::Dispatch::new(LifecycleCaptureSubscriber {
             events: Arc::clone(&events),
         });
         // Hold a second live Dispatch so tracing-core's `has_just_one`
         // fast-path stays false; otherwise a concurrent test thread with
         // NoSubscriber registering a callsite overwrites its interest to
         // `never` and hides events from this thread-local subscriber.
-        let _multi_dispatch_guard = tracing::Dispatch::new(CaptureSubscriber {
+        let _multi_dispatch_guard = tracing::Dispatch::new(LifecycleCaptureSubscriber {
             events: Arc::new(Mutex::new(Vec::new())),
         });
         let _guard = tracing::dispatcher::set_default(&dispatch);

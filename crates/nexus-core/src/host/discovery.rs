@@ -2972,8 +2972,10 @@ enabled = true
     async fn agents_hub_tracing_emits_closed_set_events_without_secret_echo() {
         use std::sync::{Arc, Mutex};
 
+        type CapturedDiscoveryEvents = Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>;
+
         struct EventCapture {
-            events: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
+            events: CapturedDiscoveryEvents,
         }
 
         struct Visitor(Vec<(String, String)>);

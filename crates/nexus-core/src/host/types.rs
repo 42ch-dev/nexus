@@ -1585,7 +1585,7 @@ mod tests {
         };
         let combined = CapabilityDescriptor::from_capabilities_and_adaptation(
             &capabilities,
-            &adaptation.clone().with_supports_set_model(false),
+            &adaptation.with_supports_set_model(false),
         );
         assert!(!combined.set_model);
         assert!(combined.streaming);
