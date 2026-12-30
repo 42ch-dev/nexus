@@ -778,40 +778,37 @@ async fn publish_prepared(
         }
         #[cfg(test)]
         maybe_suspend_before_commit(&commit_target);
-        let outcome = match gate.as_ref() {
-            Some(progress) => {
-                let cancelled_cleanup = || {
-                    // Cancelled under the gate: remove only the temp THIS worker
-                    // created, before the canceller can settle.
-                    let _ = std::fs::remove_file(&commit_temp);
-                };
-                if let Ok(outcome) = progress.publish(publish, cancelled_cleanup) {
-                    outcome
-                } else {
-                    return Err(AtomicWriteFailure {
-                        landed: false,
-                        error: std::io::Error::other("batch cancelled before publication"),
-                        link_refused: false,
-                    });
-                }
+        let outcome = if let Some(progress) = gate.as_ref() {
+            let cancelled_cleanup = || {
+                // Cancelled under the gate: remove only the temp THIS worker
+                // created, before the canceller can settle.
+                let _ = std::fs::remove_file(&commit_temp);
+            };
+            if let Ok(outcome) = progress.publish(publish, cancelled_cleanup) {
+                outcome
+            } else {
+                return Err(AtomicWriteFailure {
+                    landed: false,
+                    error: std::io::Error::other("batch cancelled before publication"),
+                    link_refused: false,
+                });
             }
-            None => {
-                // The dropping future holds this lock while it sets the
-                // cancellation flag, so a cancelled single write either
-                // observes the flag here or already finished publishing before
-                // its WorkLock could be released.
-                let _sync = publish_sync
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if cancelled.load(Ordering::SeqCst) {
-                    return Err(AtomicWriteFailure {
-                        landed: false,
-                        error: std::io::Error::other("atomic write cancelled"),
-                        link_refused: false,
-                    });
-                }
-                publish().0
+        } else {
+            // The dropping future holds this lock while it sets the
+            // cancellation flag, so a cancelled single write either
+            // observes the flag here or already finished publishing before
+            // its WorkLock could be released.
+            let _sync = publish_sync
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(AtomicWriteFailure {
+                    landed: false,
+                    error: std::io::Error::other("atomic write cancelled"),
+                    link_refused: false,
+                });
             }
+            publish().0
         };
         outcome.map_err(|error| {
             // This worker only runs after ITS prepare created the temp, and the
@@ -2114,7 +2111,7 @@ mod tests {
 
     /// Dropping a single write while its publication worker is suspended
     /// before commit cancels the worker under the publication synchronization,
-    /// so releasing the WorkLock cannot let the cancelled write overwrite a
+    /// so releasing the `WorkLock` cannot let the cancelled write overwrite a
     /// newer save.
     #[test]
     fn cancelled_single_write_does_not_publish_after_the_work_lock_is_released() {
