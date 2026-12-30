@@ -1,4 +1,4 @@
-//! Cross-platform assessment of the `agents-hub 0.5.5` DSH launch path under
+//! Cross-platform assessment of the `agents-hub 0.6.0` DSH launch path under
 //! `deepseek-harness-sdk 0.2.6` (Windows dsh launch risk).
 //!
 //! The 0.2.6 SDK rejects non-PE Windows launch programs (`.cmd`/`.ps1` shims)
