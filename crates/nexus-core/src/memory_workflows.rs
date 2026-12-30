@@ -214,7 +214,7 @@ impl NexusWorkflowBinding {
                     details: None,
                 }));
             }
-            let (digest, _) = compute_scoped_snapshot(
+            let (digest, _, _) = compute_scoped_snapshot(
                 tx,
                 &self.inner.adapter,
                 principal,
@@ -318,7 +318,7 @@ impl NexusWorkflowBinding {
             ));
         }
         let knowledge = if let Some(scope) = self.inner.knowledge_scope.as_ref() {
-            let (current_digest, packable) = compute_scoped_snapshot(
+            let (current_digest, _, packable) = compute_scoped_snapshot(
                 tx,
                 &self.inner.adapter,
                 principal,
@@ -1336,7 +1336,7 @@ impl NexusWorkflowBinding {
         };
         let memory_snapshot = page_fact(&memory_records);
 
-        let (grant_snapshot, packable) = compute_scoped_snapshot(
+        let (grant_snapshot, knowledge_rev, packable) = compute_scoped_snapshot(
             tx,
             &self.inner.adapter,
             principal,
@@ -1345,11 +1345,6 @@ impl NexusWorkflowBinding {
             carrier_entry_id,
         )
         .await?;
-        let knowledge_rev = packable
-            .iter()
-            .filter_map(|(record, _)| record.revision)
-            .max()
-            .unwrap_or(0);
         let ranked = rank_knowledge_records_lexically(packable, query_text);
 
         let usable_budget = budget.saturating_sub(min_reserve);
@@ -1413,11 +1408,48 @@ impl NexusWorkflowBinding {
             if records.is_empty() {
                 None
             } else {
-                Some(serde_json::json!({
+                let wrapper_size = serde_json::to_string(&serde_json::json!({
                     "carrier_entry_id": carrier_id,
                     "carrier_revision": revision,
-                    "records": records,
+                    "records": [],
                 }))
+                .map_err(|error| internal(format!("cognition wrapper serialize failed: {error}")))?
+                .len();
+                let mut packed = Vec::new();
+                let mut cognition_size = 0usize;
+                for record in records {
+                    let record_size = serde_json::to_string(&record)
+                        .map_err(|error| {
+                            internal(format!("cognition record serialize failed: {error}"))
+                        })?
+                        .len();
+                    let delta = if packed.is_empty() {
+                        wrapper_size.saturating_add(record_size)
+                    } else {
+                        1usize.saturating_add(record_size)
+                    };
+                    if used.saturating_add(cognition_size).saturating_add(delta) <= usable_budget {
+                        cognition_size = cognition_size.saturating_add(delta);
+                        packed.push(record);
+                    } else {
+                        let id = record
+                            .get("record_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or(carrier_id)
+                            .to_owned();
+                        truncated.push(id);
+                    }
+                }
+                if packed.is_empty() {
+                    None
+                } else {
+                    used = used.saturating_add(cognition_size);
+                    Some(serde_json::json!({
+                        "carrier_entry_id": carrier_id,
+                        "carrier_revision": revision,
+                        "records": packed,
+                    }))
+                }
             }
         } else {
             None
@@ -1850,7 +1882,14 @@ async fn compute_scoped_snapshot(
     space_id: &str,
     scope: &KnowledgeReadScope,
     exclude_carrier_id: Option<&str>,
-) -> Result<(String, Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)>), SpiError> {
+) -> Result<
+    (
+        String,
+        u64,
+        Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)>,
+    ),
+    SpiError,
+> {
     adapter
         .require_space_grants(tx, principal, space_id, &["knowledge_read"])
         .await?;
@@ -1867,7 +1906,10 @@ async fn compute_scoped_snapshot(
 
     let mut admitted_fingerprint = Vec::with_capacity(admitted.len());
     let mut packable = Vec::with_capacity(admitted.len());
+    let mut admitted_max_rev = 0u64;
     for record in admitted {
+        let rev = record.revision.unwrap_or(0);
+        admitted_max_rev = admitted_max_rev.max(rev);
         let body_digest = match record.body.as_ref() {
             Some(body) => {
                 let body_val = serde_json::to_value(body).map_err(|error| {
@@ -1882,7 +1924,7 @@ async fn compute_scoped_snapshot(
         };
         admitted_fingerprint.push(serde_json::json!({
             "entry_id": record.entry_id,
-            "revision": record.revision.unwrap_or(0),
+            "revision": rev,
             "updated_at": record.updated_at.as_deref().unwrap_or(""),
             "body_digest": body_digest,
         }));
@@ -1904,7 +1946,7 @@ async fn compute_scoped_snapshot(
         SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
     };
     let digest: String = full_digest.chars().take(32).collect();
-    Ok((digest, packable))
+    Ok((digest, admitted_max_rev, packable))
 }
 
 /// The Knowledge pin for a binding with no `MindCore` knowledge collection: the

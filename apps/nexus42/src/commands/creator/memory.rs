@@ -54,7 +54,7 @@ pub enum MemoryCommand {
         dry_run: bool,
 
         /// Emit machine-readable JSON (`WriteLintReport`) when used with `--dry-run`
-        #[arg(long, default_value_t = false)]
+        #[arg(long, requires = "dry_run")]
         json: bool,
     },
 
@@ -219,20 +219,14 @@ pub async fn run(command: MemoryCommand, config: &CliConfig) -> Result<()> {
             json,
             ..
         } => {
-            validate_capture_dry_run_metadata(
+            let report = nexus_core::preview_capture_pending_review(
                 &pending_id,
                 &session_id,
+                &digest,
                 task_kind.as_deref(),
                 world_id.as_deref(),
-            )?;
-            let content = serde_json::json!({ "text": digest });
-            let extensions = serde_json::json!({
-                "mindcore": {
-                    "source_id": session_id,
-                    "quote_span": { "start": 0, "end": digest.len() },
-                }
-            });
-            let report = lint_memory_write(&content, Some(&extensions));
+            )
+            .map_err(map_core_error)?;
             let output = format_lint_report(&report, json);
             println!("{output}");
             finish_lint_report(&report)
@@ -309,40 +303,6 @@ fn validate_create_metadata(slug: &str, kind: &str) -> Result<()> {
             "Invalid memory kind '{kind}'. Valid kinds: {}",
             MemoryKind::all_as_strings().join(", ")
         )));
-    }
-    Ok(())
-}
-
-fn validate_capture_dry_run_metadata(
-    pending_id: &str,
-    session_id: &str,
-    task_kind: Option<&str>,
-    world_id: Option<&str>,
-) -> Result<()> {
-    if pending_id.is_empty() || pending_id.len() > 128 {
-        return Err(CliError::Other(
-            "pending_id must be between 1 and 128 characters".to_owned(),
-        ));
-    }
-    if pending_id.starts_with("run_") {
-        return Err(CliError::Other(
-            "pending_id cannot use the reserved run_ prefix".to_owned(),
-        ));
-    }
-    if session_id.is_empty() || session_id.len() > 128 {
-        return Err(CliError::Other(
-            "session_id must be between 1 and 128 characters".to_owned(),
-        ));
-    }
-    if task_kind.is_some_and(|kind| kind.len() > 64) {
-        return Err(CliError::Other(
-            "task_kind must be at most 64 characters".to_owned(),
-        ));
-    }
-    if world_id.is_some_and(|world| world.len() > 128) {
-        return Err(CliError::Other(
-            "world_id must be at most 128 characters".to_owned(),
-        ));
     }
     Ok(())
 }
@@ -1371,7 +1331,7 @@ mod tests {
             "--dry-run",
             "--json",
         ])
-        .expect("parse create --dry-run");
+        .expect("parse create --dry-run --json");
         assert!(matches!(
             create.command,
             MemoryCommand::Create {
@@ -1382,6 +1342,31 @@ mod tests {
                 ..
             } if slug == "my-note" && body == "clean note"
         ));
+
+        let create_no_flags =
+            TestCli::try_parse_from(["memory", "create", "my-note", "--content", "clean note"])
+                .expect("parse create without dry-run or json");
+        assert!(matches!(
+            create_no_flags.command,
+            MemoryCommand::Create {
+                dry_run: false,
+                json: false,
+                ..
+            }
+        ));
+
+        let create_json_without_dry_run = TestCli::try_parse_from([
+            "memory",
+            "create",
+            "my-slug",
+            "--content",
+            "hello",
+            "--json",
+        ]);
+        assert!(
+            create_json_without_dry_run.is_err(),
+            "create --json without --dry-run must be rejected by clap"
+        );
 
         let capture = TestCli::try_parse_from([
             "memory",
@@ -1568,6 +1553,40 @@ mod tests {
         .await
         .expect_err("capture dry-run reserved prefix fails");
         assert!(err.to_string().contains("run_"));
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "pending_empty_digest".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: String::new(),
+                created_at: None,
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run empty digest fails");
+        assert!(err.to_string().contains("raw_digest"));
+
+        let err = run(
+            MemoryCommand::Capture {
+                pending_id: "pending_blank_digest".to_owned(),
+                session_id: "ses_ok".to_owned(),
+                world_id: None,
+                task_kind: None,
+                digest: "   ".to_owned(),
+                created_at: None,
+                dry_run: true,
+                json: false,
+            },
+            &empty_config,
+        )
+        .await
+        .expect_err("capture dry-run blank digest fails lint");
+        assert!(err.to_string().contains("WRITE_LINT_FAILED"));
 
         let err = run(
             MemoryCommand::Capture {

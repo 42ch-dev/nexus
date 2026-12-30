@@ -1856,22 +1856,22 @@ impl CoreService {
             Some(&task_kind),
             world_id.as_deref(),
         )?;
-        let mut legacy = json!({
-            "pending_id": pending_id.as_str(),
-            "session_id": session_id.as_str(),
-            "creator_id": principal.creator_id(),
-            "world_id": world_id.as_deref(),
-            "task_kind": task_kind.as_str(),
-            "raw_digest": raw_digest.as_str(),
-        });
-        if let Some(created_at) = created_at {
-            legacy["created_at"] = json!(created_at);
+        let (mut content, extensions) = build_capture_payload(
+            &pending_id,
+            &session_id,
+            &raw_digest,
+            Some(&task_kind),
+            world_id.as_deref(),
+        );
+        if let Some(legacy) = content
+            .pointer_mut("/structured/nexus_legacy")
+            .and_then(Value::as_object_mut)
+        {
+            legacy.insert("creator_id".to_string(), json!(principal.creator_id()));
+            if let Some(created_at) = created_at {
+                legacy.insert("created_at".to_string(), json!(created_at));
+            }
         }
-        let content = json!({
-            "text": raw_digest.as_str(),
-            "structured": { "nexus_legacy": legacy },
-        });
-        let extensions = capture_anchor_extensions(&session_id, &raw_digest);
         enforce_write_lint(&lint_memory_write(&content, Some(&extensions)))?;
 
         let memory = self.creator_memory_writer(principal).await?;
@@ -2818,6 +2818,59 @@ fn character_capture_key(pending_id: &str) -> CoreResult<String> {
         SpokeResult::Ok(digest) => Ok(format!("e4capture:character:{digest}")),
         SpokeResult::Reject(reject) => Err(memory_reject(&reject)),
     }
+}
+
+fn build_capture_payload(
+    pending_id: &str,
+    session_id: &str,
+    raw_digest: &str,
+    task_kind: Option<&str>,
+    world_id: Option<&str>,
+) -> (Value, Value) {
+    let resolved_task_kind = task_kind.unwrap_or("unknown");
+    let legacy = json!({
+        "pending_id": pending_id,
+        "session_id": session_id,
+        "world_id": world_id,
+        "task_kind": resolved_task_kind,
+        "raw_digest": raw_digest,
+    });
+    let content = json!({
+        "text": raw_digest,
+        "structured": { "nexus_legacy": legacy },
+    });
+    let extensions = capture_anchor_extensions(session_id, raw_digest);
+    (content, extensions)
+}
+
+/// Validate capture fields and run deterministic Write Lint over the exact
+/// capture payload and provenance extensions without opening any database.
+///
+/// # Errors
+/// Returns [`CoreError::ActorInput`] when capture field validation fails.
+pub fn preview_capture_pending_review(
+    pending_id: &str,
+    session_id: &str,
+    raw_digest: &str,
+    task_kind: Option<&str>,
+    world_id: Option<&str>,
+) -> CoreResult<WriteLintReport> {
+    let resolved_task_kind = task_kind.unwrap_or("unknown");
+    validate_capture_fields(
+        pending_id,
+        session_id,
+        raw_digest,
+        Some(resolved_task_kind),
+        world_id,
+    )?;
+    let (content, extensions) = build_capture_payload(
+        pending_id,
+        session_id,
+        raw_digest,
+        Some(resolved_task_kind),
+        world_id,
+    );
+    Ok(lint_memory_write(&content, Some(&extensions)))
 }
 
 /// The capture-field validation both memory bearers share (a Character capture

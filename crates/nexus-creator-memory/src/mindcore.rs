@@ -277,6 +277,22 @@ impl MindcoreMemoryPort {
         Arc::clone(&self.publisher)
     }
 
+    /// Mark journal recovery needed after a publication or settlement failure
+    /// left an unsettled `memory_journal` row.
+    pub fn mark_recovery_needed(&self) {
+        if self.writable {
+            self.recovery_needed.store(true, Ordering::Release);
+        }
+    }
+
+    /// Re-drive pending journal recovery when an earlier publication or
+    /// settlement failed, matching `MemoryPort` entry behavior.
+    pub async fn run_recovery_if_needed(&self) {
+        if self.writable {
+            self.recover_if_needed().await;
+        }
+    }
+
     /// §7.0.6 provisioning: ensure the local space row and the creator's
     /// `admin` grant exist, keyed on their deterministic ids.
     async fn provision(&self, creator_id: &str) -> Result<(), MemoryError> {

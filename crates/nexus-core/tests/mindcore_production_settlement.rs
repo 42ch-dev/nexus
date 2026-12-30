@@ -15,14 +15,15 @@ use nexus_core::{
     CognitionAppendRequest, CoreAccess, CoreError, CoreOpenOptions, CoreService,
     MindFrameAssemblyInput,
 };
+use nexus_creator_memory::journal::FILES_DIR;
 use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_creator_memory::workflows::{
-    carrier_records, vectors, AbsorbCandidateOutcome, ChannelReadiness, CitedRecord,
+    carrier_records, snapshot_fact, vectors, AbsorbCandidateOutcome, ChannelReadiness, CitedRecord,
     CognitionReference, Embedder, EmbeddingIdentity, EmbeddingProvider, FrameItem, HostServices,
     KnowledgeReadPlan, MemoryCaptureRequest, MemoryRecallRequest, MindCapabilities,
     NexusEmbeddingIdentity, NexusNoEmbeddings, PolicyDecision, PolicyHook, Principal, Reasoner,
-    RetrievalReadiness, SettlementDraft, SpiError, StructuredReasonRequest, WorkflowBinding,
-    WRITE_LINT_FAILED,
+    RecordFill, RetrievalReadiness, SettledRecord, SettlementDraft, SpiError,
+    StructuredReasonRequest, WorkflowBinding, WRITE_LINT_FAILED,
 };
 use nexus_knowledge::world_kb::knowledge_entry::KnowledgeOwnerRef;
 use nexus_knowledge::world_kb::store::KnowledgeReadScope;
@@ -912,8 +913,10 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
     let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
         .expect("scope");
 
-    // Append one cognition record to the carrier so MindFrame.cognition is populated.
-    env.core
+    // Append one cognition record to the carrier so MindFrame.cognition is populated
+    // and carrier revision (2) rises strictly above all packable KB entries (revision 1).
+    let cognition_outcome = env
+        .core
         .cognition_append(
             &env.admin,
             CognitionAppendRequest {
@@ -936,6 +939,7 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
         )
         .await
         .expect("seed carrier cognition");
+    assert_eq!(cognition_outcome.carrier_revision, 2);
 
     // 1. recall_snapshot returns a 32-lowercase-hex KnowledgePin digest.
     let driver = env
@@ -1017,12 +1021,37 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
         })
         .collect();
     assert_eq!(fact_ids, vec!["kb_b_match", "kb_a_unrelated"]);
+    assert_eq!(
+        frame.watermark.knowledge_rev, cognition_outcome.carrier_revision,
+        "Watermark.knowledge_rev must reflect all admitted entries including bound carrier revision"
+    );
     assert!(!frame
         .completeness_flags
         .truncated
         .iter()
         .any(|id| id == "kb_c_private_other"));
-    assert!(frame.cognition.is_some());
+    let full_cognition = frame.cognition.as_ref().expect("cognition populated");
+    assert!(
+        frame.completeness_flags.token_meter.m2 <= 16_384 - 512,
+        "token_meter must stay within usable budget"
+    );
+    let expected_full_bytes: usize = frame
+        .m2
+        .iter()
+        .map(|item| serde_json::to_string(item).expect("m2 json").len())
+        .sum::<usize>()
+        + frame
+            .fact_knowledge
+            .iter()
+            .map(|item| serde_json::to_string(item).expect("fact json").len())
+            .sum::<usize>()
+        + serde_json::to_string(full_cognition)
+            .expect("cognition json")
+            .len();
+    assert_eq!(
+        frame.completeness_flags.token_meter.m2, expected_full_bytes,
+        "token_meter must account for m2, fact_knowledge, and cognition bytes"
+    );
     assert_eq!(
         frame.completeness_flags.retrieval_readiness,
         Some(RetrievalReadiness {
@@ -1060,8 +1089,9 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
         .collect();
     assert_eq!(empty_ids, vec!["kb_a_unrelated", "kb_b_match"]);
 
-    // 5. Tight budget packs kb_b_match only, truncates kb_a_unrelated, never leaks
-    // private or carrier ids into truncated, and reports honest RetrievalReadiness.
+    // 5. Tight budget packs kb_b_match only, truncates kb_a_unrelated and the
+    // overflowed cognition record, omits cognition when zero records fit, never
+    // leaks private or carrier ids into truncated, and reports honest RetrievalReadiness.
     let first_item_bytes = serde_json::to_string(&frame.fact_knowledge[0])
         .expect("serialize first knowledge frame item")
         .len();
@@ -1076,7 +1106,7 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
                 subject_id: None,
                 memory_request: None,
                 query: "北门 north gate".to_owned(),
-                knowledge_scope: scope,
+                knowledge_scope: scope.clone(),
                 carrier_entry_id: Some(CARRIER.to_owned()),
                 budget: tight_budget,
                 min_reserve,
@@ -1094,18 +1124,127 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
         .collect();
     assert_eq!(tight_ids, vec!["kb_b_match"]);
     assert_eq!(tight_frame.fact_knowledge.len(), 1);
+    assert!(
+        tight_frame.cognition.is_none(),
+        "cognition must be omitted when zero records fit"
+    );
+    assert_eq!(
+        tight_frame.completeness_flags.token_meter.m2, first_item_bytes,
+        "omitted cognition must add zero wrapper bytes to token_meter"
+    );
+    assert!(
+        tight_frame.completeness_flags.token_meter.m2 <= tight_budget.saturating_sub(min_reserve)
+    );
     assert_eq!(
         tight_frame.completeness_flags.truncated,
-        vec!["kb_a_unrelated"]
+        vec!["kb_a_unrelated", "cog_frame_1"]
     );
+    assert!(!tight_frame
+        .completeness_flags
+        .truncated
+        .iter()
+        .any(|id| id == "kb_c_private_other" || id == CARRIER));
     let tight_readiness = tight_frame
         .completeness_flags
         .retrieval_readiness
         .as_ref()
         .expect("retrieval_readiness present");
-    assert_eq!(tight_readiness.truncated, 1);
+    assert_eq!(tight_readiness.truncated, 2);
     assert_eq!(tight_readiness.vector, ChannelReadiness::Unavailable);
     assert_eq!(tight_readiness.lexical, ChannelReadiness::Served);
+
+    // 6. Partial cognition trimming: append a second cognition record (bumping
+    // carrier revision to 3) and size the budget to fit both fact_knowledge
+    // entries plus only the first cognition record.
+    let second_cognition = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 2,
+                record: cognition_record(
+                    "cog_frame_2",
+                    "北门二次巡逻记录",
+                    &json!([{ "kind": "memory_record", "id": "mem_frame_1", "namespace": "mindcore" }]),
+                ),
+                cited: vec![CitedRecord {
+                    record_id: "mem_frame_1".to_owned(),
+                    revision: 1,
+                }],
+                knowledge_scope: Some(scope.clone()),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect("append second carrier cognition");
+    assert_eq!(second_cognition.carrier_revision, 3);
+
+    let fact_total_bytes: usize = frame
+        .fact_knowledge
+        .iter()
+        .map(|item| serde_json::to_string(item).expect("fact item json").len())
+        .sum();
+    let one_cog_wrapper = json!({
+        "carrier_entry_id": CARRIER,
+        "carrier_revision": second_cognition.carrier_revision,
+        "records": [full_cognition["records"][0].clone()],
+    });
+    let one_cog_bytes = serde_json::to_string(&one_cog_wrapper)
+        .expect("single cognition json")
+        .len();
+    let partial_usable = fact_total_bytes + one_cog_bytes;
+    let partial_frame = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: None,
+                memory_request: None,
+                query: "北门 north gate".to_owned(),
+                knowledge_scope: scope,
+                carrier_entry_id: Some(CARRIER.to_owned()),
+                budget: min_reserve + partial_usable,
+                min_reserve,
+            },
+        )
+        .await
+        .expect("partial-cognition assemble_mind_frame");
+    assert_eq!(
+        partial_frame.watermark.knowledge_rev,
+        second_cognition.carrier_revision
+    );
+    assert_eq!(partial_frame.fact_knowledge.len(), 2);
+    let partial_cog = partial_frame
+        .cognition
+        .as_ref()
+        .expect("first cognition record fits");
+    let partial_records = partial_cog["records"]
+        .as_array()
+        .expect("cognition records array");
+    assert_eq!(partial_records.len(), 1);
+    assert_eq!(partial_records[0]["record_id"], "cog_frame_1");
+    assert_eq!(
+        partial_frame.completeness_flags.truncated,
+        vec!["cog_frame_2"]
+    );
+    assert_eq!(
+        partial_frame
+            .completeness_flags
+            .retrieval_readiness
+            .as_ref()
+            .expect("readiness")
+            .truncated,
+        1
+    );
+    assert_eq!(
+        partial_frame.completeness_flags.token_meter.m2,
+        partial_usable
+    );
+    assert!(partial_frame.completeness_flags.token_meter.m2 <= partial_usable);
 }
 
 #[tokio::test]
@@ -1374,4 +1513,592 @@ async fn production_vector_eviction_methods_work_without_test_hooks() {
     .await
     .expect("count remaining sibling");
     assert_eq!(remaining_other, 1);
+}
+
+struct PromoteReasoner;
+
+#[async_trait]
+impl Reasoner for PromoteReasoner {
+    async fn reason_structured(
+        &self,
+        _request: StructuredReasonRequest<'_>,
+    ) -> Result<Value, SpiError> {
+        Ok(json!({ "action": "promote", "evidence_ids": [] }))
+    }
+}
+
+fn capture_request(idempotency_key: &str, text: &str) -> MemoryCaptureRequest {
+    dto(json!({
+        "space_id": LOCAL_SPACE_ID,
+        "subject_id": SUBJECT,
+        "content": { "text": text },
+        "capture_scope": { "visibility": "shared" },
+        "idempotency_key": idempotency_key,
+        "extensions": {
+            "mindcore": {
+                "provenance_kind": "manual_note",
+                "author_id": CREATOR,
+                "note": "prod settlement regression test",
+            }
+        },
+    }))
+}
+
+#[tokio::test]
+async fn failed_publication_schedules_recovery_for_same_open_core() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_recov_cite", "recovery citation seed", 1).await;
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+
+    let file_root =
+        nexus_home_layout::operational_workspace_dir(&env.user_home, CREATOR, "default")
+            .join(FILES_DIR);
+    let backup_root = file_root.with_extension("bak");
+    let driver = env
+        .core
+        .settlement_driver_with_scope(scope.clone(), Some(CARRIER.to_owned()))
+        .expect("scoped driver");
+    let engine = driver.workflows();
+    let per_leg = driver.per_leg_binding();
+    let reasoner = PromoteReasoner;
+    let policy = AutoSettlePolicy;
+    let services = HostServices::single_threaded();
+    let caps = MindCapabilities {
+        embedder: None,
+        reasoner: Some(&reasoner),
+        router: None,
+        policy_hook: Some(&policy),
+        services: &services,
+    };
+
+    let count_journal = |state: &'static str| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM memory_journal WHERE space_id = ? AND state = ?",
+            )
+            .bind(LOCAL_SPACE_ID)
+            .bind(state)
+            .fetch_one(&pool)
+            .await
+            .expect("count journal rows")
+        }
+    };
+
+    // 1. Block memory-store with a regular file so StagedFilePublisher::publish fails
+    // after tx1 commits a pending journal intent; verify PerLegWorkflowBinding::recall_snapshot
+    // on the SAME open CoreService automatically recovers and settles it to 'applied'.
+    assert!(
+        !file_root.exists(),
+        "memory-store should not exist before first publish"
+    );
+    std::fs::write(&file_root, b"transient-blocker").expect("place blocker file");
+
+    let req1 = capture_request("k-recov-1", "First watch entry after fault.");
+    let err = engine
+        .absorb(&env.admin, &req1, None, &caps)
+        .await
+        .expect_err("publication failure must fail absorb");
+    assert!(
+        format!("{err:?}").contains("publication failed"),
+        "expected publication failure, got {err:?}"
+    );
+    assert_eq!(count_journal("pending").await, 1);
+    assert_eq!(count_journal("applied").await, 0);
+
+    // Clear the transient filesystem fault; next leg on the SAME open CoreService
+    // must automatically drive recovery and serve reads instead of withholding.
+    std::fs::remove_file(&file_root).expect("remove blocker file");
+    let snap = per_leg
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("First watch"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect("next per-leg read on same CoreService must auto-recover");
+    assert!(
+        !snap.records.is_empty(),
+        "recovered recall should serve records"
+    );
+    assert_eq!(count_journal("pending").await, 0);
+    assert_eq!(count_journal("applied").await, 1);
+
+    // 2. Trigger a second publication failure and verify CoreService::assemble_mind_frame
+    // on the SAME open CoreService automatically recovers and settles it.
+    std::fs::rename(&file_root, &backup_root).expect("stash memory-store");
+    std::fs::write(&file_root, b"transient-blocker-2").expect("place second blocker");
+
+    let req2 = capture_request("k-recov-2", "Second watch entry after fault.");
+    engine
+        .absorb(&env.admin, &req2, None, &caps)
+        .await
+        .expect_err("second publication failure must fail absorb");
+    assert_eq!(count_journal("pending").await, 1);
+
+    std::fs::remove_file(&file_root).expect("remove second blocker");
+    std::fs::rename(&backup_root, &file_root).expect("restore memory-store");
+    let frame = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                memory_request: Some(recall_request("Second watch")),
+                query: "Second watch".to_owned(),
+                knowledge_scope: scope.clone(),
+                carrier_entry_id: Some(CARRIER.to_owned()),
+                budget: 16_384,
+                min_reserve: 512,
+            },
+        )
+        .await
+        .expect("assemble_mind_frame on same CoreService must auto-recover");
+    assert_ne!(frame.m2, [] as [FrameItem; 0]);
+    assert_eq!(count_journal("pending").await, 0);
+    assert_eq!(count_journal("applied").await, 2);
+
+    // 3. Trigger a third publication failure and verify CoreService::cognition_append
+    // on the SAME open CoreService automatically recovers instead of withholding.
+    std::fs::rename(&file_root, &backup_root).expect("stash memory-store again");
+    std::fs::write(&file_root, b"transient-blocker-3").expect("place third blocker");
+
+    let req3 = capture_request("k-recov-3", "Third watch entry after fault.");
+    engine
+        .absorb(&env.admin, &req3, None, &caps)
+        .await
+        .expect_err("third publication failure must fail absorb");
+    assert_eq!(count_journal("pending").await, 1);
+
+    std::fs::remove_file(&file_root).expect("remove third blocker");
+    std::fs::rename(&backup_root, &file_root).expect("restore memory-store again");
+    let outcome = env
+        .core
+        .cognition_append(
+            &env.admin,
+            CognitionAppendRequest {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: Some(SUBJECT.to_owned()),
+                holder: carrier_ref(CARRIER),
+                expected_carrier_revision: 1,
+                record: cognition_record(
+                    "cog_after_recovery",
+                    "appended after automatic recovery",
+                    &json!([{ "kind": "memory_record", "id": "mem_recov_cite", "namespace": "mindcore" }]),
+                ),
+                cited: vec![CitedRecord {
+                    record_id: "mem_recov_cite".to_owned(),
+                    revision: 1,
+                }],
+                knowledge_scope: Some(scope),
+                timeout: Duration::from_secs(10),
+            },
+        )
+        .await
+        .expect("cognition_append on same CoreService must auto-recover");
+    assert_eq!(outcome.carrier_revision, 2);
+    assert_eq!(count_journal("pending").await, 0);
+    assert_eq!(count_journal("applied").await, 3);
+}
+
+#[tokio::test]
+async fn saved_settlement_driver_refuses_legs_after_context_switch_close_or_readonly() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_ctx_1", "context gate record", 1).await;
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+
+    let saved_driver = env
+        .core
+        .settlement_driver_with_scope(scope.clone(), Some(CARRIER.to_owned()))
+        .expect("save settlement driver");
+    let saved_binding = saved_driver.per_leg_binding();
+    let config_path = env.user_home.join(".nexus42/config.toml");
+
+    // Baseline: saved binding works while context matches.
+    let initial_snap = saved_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("context gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect("baseline recall_snapshot succeeds");
+    assert_eq!(initial_snap.records.len(), 1);
+
+    let cap_req = capture_request("k-ctx-switch", "captured under switched context");
+    let cap_body = serde_json::to_value(&cap_req).expect("capture body");
+    let valid_cog = cognition_record(
+        "cog_ctx_switch",
+        "context switch cognition",
+        &json!([{ "kind": "memory_record", "id": "mem_ctx_1", "namespace": "mindcore" }]),
+    );
+
+    // 1. Switch active creator on disk -> saved driver must refuse read and write legs.
+    std::fs::write(
+        &config_path,
+        format!(
+            "active_creator_id = \"{OTHER_CREATOR}\"\n\
+             [active_workspace_slug_by_creator]\n\
+             \"{OTHER_CREATOR}\" = \"default\"\n"
+        ),
+    )
+    .expect("switch active creator");
+
+    let read_err = saved_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("context gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect_err("switched creator must refuse recall_snapshot");
+    assert!(
+        matches!(read_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized after creator switch, got {read_err:?}"
+    );
+    let delib_err = saved_binding
+        .deliberate_snapshot(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            10,
+        )
+        .await
+        .expect_err("switched creator must refuse deliberate_snapshot");
+    assert!(
+        matches!(delib_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized on deliberate_snapshot, got {delib_err:?}"
+    );
+    let write_err = saved_binding
+        .capture(&env.admin, &cap_req, &cap_body)
+        .await
+        .expect_err("switched creator must refuse capture");
+    assert!(
+        matches!(write_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized on capture, got {write_err:?}"
+    );
+    let cog_err = saved_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            valid_cog.clone(),
+            &[],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect_err("switched creator must refuse commit_cognition");
+    assert!(
+        matches!(cog_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized on commit_cognition, got {cog_err:?}"
+    );
+
+    // 2. Switch active workspace slug on disk -> saved driver must refuse legs.
+    std::fs::write(
+        &config_path,
+        format!(
+            "active_creator_id = \"{CREATOR}\"\n\
+             [active_workspace_slug_by_creator]\n\
+             \"{CREATOR}\" = \"other-workspace\"\n"
+        ),
+    )
+    .expect("switch active workspace");
+
+    let ws_read_err = saved_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("context gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect_err("switched workspace must refuse recall_snapshot");
+    assert!(
+        matches!(ws_read_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized after workspace switch, got {ws_read_err:?}"
+    );
+    let ws_write_err = saved_binding
+        .capture(&env.admin, &cap_req, &cap_body)
+        .await
+        .expect_err("switched workspace must refuse capture");
+    assert!(
+        matches!(ws_write_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized on capture after workspace switch, got {ws_write_err:?}"
+    );
+
+    // Restore original selection for ReadOnly and Close checks.
+    std::fs::write(
+        &config_path,
+        format!(
+            "active_creator_id = \"{CREATOR}\"\n\
+             [active_workspace_slug_by_creator]\n\
+             \"{CREATOR}\" = \"default\"\n"
+        ),
+    )
+    .expect("restore active context");
+
+    // 3. ReadOnly CoreService settlement driver allows reads and refuses writes
+    // (including settle_recall with non-empty fills).
+    let ro_core = CoreService::open(CoreOpenOptions {
+        user_home: env.user_home.clone(),
+        access: CoreAccess::ReadOnly,
+    })
+    .await
+    .expect("open read-only core");
+    let ro_binding = ro_core
+        .settlement_driver()
+        .expect("ro settlement driver")
+        .per_leg_binding();
+    let ro_snap = ro_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("context gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect("read-only recall_snapshot succeeds");
+    let ro_fact = snapshot_fact(&ro_snap.records, ro_snap.knowledge);
+    let ro_cap_err = ro_binding
+        .capture(&env.admin, &cap_req, &cap_body)
+        .await
+        .expect_err("read-only capture refused");
+    assert!(
+        matches!(ro_cap_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized for read-only capture, got {ro_cap_err:?}"
+    );
+    let fill = RecordFill {
+        record: SettledRecord {
+            record_id: "mem_ctx_1".to_owned(),
+            revision: 1,
+            text: "context gate record".to_owned(),
+        },
+        vector: vec![1.0, 0.0],
+    };
+    let ro_settle_err = ro_binding
+        .settle_recall(
+            &env.admin,
+            &recall_request("context gate"),
+            Some(&test_identity()),
+            &ro_fact,
+            &[fill],
+            &KnowledgeReadPlan::default(),
+            4096,
+        )
+        .await
+        .expect_err("read-only settle_recall with fills refused");
+    assert!(
+        matches!(ro_settle_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::NotAuthorized),
+        "expected NotAuthorized for read-only settle_recall with fills, got {ro_settle_err:?}"
+    );
+    ro_core.close().await.expect("close read-only core");
+
+    // 4. Closing CoreService refuses subsequent read and write legs on the saved driver.
+    env.core.close().await.expect("close core");
+    let closed_read_err = saved_binding
+        .recall_snapshot(
+            &env.admin,
+            &recall_request("context gate"),
+            &KnowledgeReadPlan::default(),
+        )
+        .await
+        .expect_err("closed core must refuse recall_snapshot");
+    assert!(
+        matches!(closed_read_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::InternalError),
+        "expected InternalError after close on read leg, got {closed_read_err:?}"
+    );
+    let closed_write_err = saved_binding
+        .capture(&env.admin, &cap_req, &cap_body)
+        .await
+        .expect_err("closed core must refuse capture");
+    assert!(
+        matches!(closed_write_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::InternalError),
+        "expected InternalError after close on write leg, got {closed_write_err:?}"
+    );
+    let closed_cog_err = saved_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            valid_cog,
+            &[],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect_err("closed core must refuse commit_cognition");
+    assert!(
+        matches!(closed_cog_err, SpiError::Settlement(ref r) if r.code == SpokeRejectCode::InternalError),
+        "expected InternalError after close on commit_cognition, got {closed_cog_err:?}"
+    );
+}
+
+#[tokio::test]
+async fn per_leg_commit_cognition_enforces_basis_evidence_readability() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    seed_memory_record(&env.pool, "mem_leg_live", "live watch evidence", 1).await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_public_cite",
+        "Public Watch Charter",
+        "admitted charter entry",
+        None,
+        None,
+    )
+    .await;
+    seed_kb_entry(
+        &env.pool,
+        "kb_private_other",
+        "Private Watch Order",
+        "owner-private entry for another holder",
+        Some("owner-private"),
+        Some(HOLDER_OTHER),
+    )
+    .await;
+
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+    let scoped_binding = env
+        .core
+        .settlement_driver_with_scope(scope, Some(CARRIER.to_owned()))
+        .expect("scoped driver")
+        .per_leg_binding();
+    let unscoped_binding = env
+        .core
+        .settlement_driver()
+        .expect("unscoped driver")
+        .per_leg_binding();
+
+    let assert_evidence_unavailable = |err: SpiError| match err {
+        SpiError::Settlement(reject) => {
+            assert_eq!(reject.code, SpokeRejectCode::InvalidInput);
+            let details = reject.details.expect("write lint details");
+            assert_eq!(
+                details.get("code").and_then(Value::as_str),
+                Some(WRITE_LINT_FAILED)
+            );
+            let violations = details
+                .get("violations")
+                .and_then(Value::as_array)
+                .expect("violations array");
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.get("rule").and_then(Value::as_str) == Some("evidence_unavailable")),
+                "expected evidence_unavailable violation, got {violations:?}"
+            );
+        }
+        other => panic!("expected Settlement WRITE_LINT_FAILED, got {other:?}"),
+    };
+
+    // 1. Missing memory_record in basis.evidence is rejected by PerLegWorkflowBinding::commit_cognition.
+    let missing_mem = cognition_record(
+        "cog_leg_missing_mem",
+        "missing memory evidence",
+        &json!([{ "kind": "memory_record", "id": "mem_absent", "namespace": "mindcore" }]),
+    );
+    let err = scoped_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            missing_mem,
+            &[],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect_err("missing memory evidence must be rejected");
+    assert_evidence_unavailable(err);
+
+    // 2. Private / out-of-scope knowledge_entry is rejected by PerLegWorkflowBinding::commit_cognition.
+    let private_kb = cognition_record(
+        "cog_leg_private_kb",
+        "private other-holder kb evidence",
+        &json!([{ "kind": "knowledge_entry", "id": "kb_private_other", "namespace": "nexus" }]),
+    );
+    let err = scoped_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            private_kb,
+            &[],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect_err("private kb evidence must be rejected");
+    assert_evidence_unavailable(err);
+
+    // 3. Unscoped settlement_driver fails closed when citing a knowledge_entry.
+    let public_kb_unscoped = cognition_record(
+        "cog_leg_unscoped_kb",
+        "kb evidence without bound scope",
+        &json!([{ "kind": "knowledge_entry", "id": "kb_public_cite", "namespace": "nexus" }]),
+    );
+    let err = unscoped_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            public_kb_unscoped,
+            &[],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect_err("unscoped driver must fail closed on knowledge_entry evidence");
+    assert_evidence_unavailable(err);
+
+    // 4. Scoped driver accepts a cognition record citing live memory_record AND admitted knowledge_entry.
+    let valid_record = cognition_record(
+        "cog_leg_valid",
+        "admitted memory and kb evidence",
+        &json!([
+            { "kind": "memory_record", "id": "mem_leg_live", "namespace": "mindcore" },
+            { "kind": "knowledge_entry", "id": "kb_public_cite", "namespace": "nexus" },
+        ]),
+    );
+    let new_rev = scoped_binding
+        .commit_cognition(
+            &env.admin,
+            LOCAL_SPACE_ID,
+            Some(SUBJECT),
+            &carrier_ref(CARRIER),
+            1,
+            valid_record,
+            &[CitedRecord {
+                record_id: "mem_leg_live".to_owned(),
+                revision: 1,
+            }],
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect("admitted evidence succeeds via PerLegWorkflowBinding::commit_cognition");
+    assert_eq!(new_rev, 2);
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(CARRIER)
+    .fetch_one(&env.pool)
+    .await
+    .expect("count cognition records");
+    assert_eq!(
+        count, 1,
+        "rejected commit_cognition calls must write zero rows"
+    );
 }

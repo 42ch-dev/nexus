@@ -256,6 +256,13 @@ pub async fn list_scoped_knowledge_entries_in_tx(
         "{SCOPED_KEY_BLOCK_SELECT}{containers_sql}{visibility_sql}{exclude_sql} \
          ORDER BY key_block_id ASC"
     );
+    // SAFETY: runtime query (not `query_as!`) because the `kb_key_blocks`
+    // governance columns are absent from the committed `.sqlx` offline cache
+    // and the conjunct clauses are dynamic. `sql` is built strictly from the
+    // constant `SCOPED_KEY_BLOCK_SELECT`, fixed parameterized SQL conjuncts
+    // from `selection_container_conjunct` and `selection_visibility_conjunct`,
+    // and a static exclusion clause (zero caller string interpolation; all
+    // values are bound via `?`). The row shape is the shared `KeyBlockRow`.
     let mut query = sqlx::query_as::<_, KeyBlockRow>(sqlx::AssertSqlSafe(sql));
     for bind in containers_binds {
         query = query.bind(bind);
@@ -297,6 +304,13 @@ pub async fn get_scoped_knowledge_entry_in_tx(
     let (visibility_sql, visibility_binds) = selection_visibility_conjunct(scope);
     let sql =
         format!("{SCOPED_KEY_BLOCK_SELECT}{containers_sql}{visibility_sql} AND key_block_id = ?");
+    // SAFETY: runtime query (not `query_as!`) because the `kb_key_blocks`
+    // governance columns are absent from the committed `.sqlx` offline cache
+    // and the conjunct clauses are dynamic. `sql` is built strictly from the
+    // constant `SCOPED_KEY_BLOCK_SELECT` plus fixed parameterized SQL
+    // conjuncts from `selection_container_conjunct` and
+    // `selection_visibility_conjunct` (zero caller string interpolation; all
+    // values are bound via `?`). The row shape is the shared `KeyBlockRow`.
     let mut query = sqlx::query_as::<_, KeyBlockRow>(sqlx::AssertSqlSafe(sql));
     for bind in containers_binds {
         query = query.bind(bind);
@@ -324,6 +338,10 @@ pub async fn list_caller_grant_revisions_in_tx(
     space_id: &str,
     principal_id: &str,
 ) -> Result<Vec<(String, i64)>, LocalDbError> {
+    // SAFETY: runtime query (not `query_as!`) follows `memory_workflows_store.rs`'s
+    // uniform convention because `memory_grants` (added after the committed
+    // `.sqlx` offline cache) is not present in `.sqlx/`. Static SQL with bound
+    // parameters only.
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT grant_id, revision FROM memory_grants \
          WHERE space_id = ? AND principal_id = ? \

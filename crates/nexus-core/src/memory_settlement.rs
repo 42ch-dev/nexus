@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use nexus_creator_memory::journal::EffectPublisher;
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use nexus_creator_memory::workflows::{
     AbsorbSnapshot, CitedRecord, CognitionReference, DeliberateSnapshot, EmbeddingIdentity,
     KnowledgePack, KnowledgeReadPlan, MemoryCandidatesDismissRequest,
@@ -23,7 +23,7 @@ use nexus_knowledge::world_kb::store::KnowledgeReadScope;
 use nexus_local_db::memory_workflows_store::memory_journal_is_pending_in_tx;
 use serde_json::Value;
 use spoke_operations::{SpokeReject, SpokeRejectCode};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use crate::error::{CoreError, CoreResult};
 use crate::memory_workflows::NexusWorkflowBinding;
@@ -33,10 +33,8 @@ use crate::service::{CoreAccess, CoreService};
 /// SQLite transaction on the existing guarded workspace pool.
 #[derive(Clone)]
 pub struct PerLegWorkflowBinding {
-    pool: SqlitePool,
+    core: CoreService,
     binding: NexusWorkflowBinding,
-    publisher: Arc<dyn EffectPublisher>,
-    read_only: bool,
     /// Serializes only staged-intent push+drain on `tx1` so concurrent absorb
     /// settlements sharing a clone never steal each other's intents. Never held
     /// across `tx1.commit()`, publisher I/O, or provider calls.
@@ -44,20 +42,14 @@ pub struct PerLegWorkflowBinding {
 }
 
 impl PerLegWorkflowBinding {
-    /// Wrap a [`NexusWorkflowBinding`] over the existing guarded workspace pool
-    /// and its pinned [`EffectPublisher`].
+    /// Wrap a [`NexusWorkflowBinding`] over a [`CoreService`]'s existing
+    /// guarded workspace pool, active-context checks, and pinned
+    /// [`MindcoreMemoryPort`].
     #[must_use]
-    pub fn new(
-        pool: SqlitePool,
-        binding: NexusWorkflowBinding,
-        publisher: Arc<dyn EffectPublisher>,
-        read_only: bool,
-    ) -> Self {
+    pub fn new(core: CoreService, binding: NexusWorkflowBinding) -> Self {
         Self {
-            pool,
+            core,
             binding,
-            publisher,
-            read_only,
             stage_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
@@ -68,59 +60,88 @@ impl PerLegWorkflowBinding {
         &self.binding
     }
 
+    fn verify_active_context(&self) -> Result<(), SpiError> {
+        self.core.ensure_open().map_err(map_core_context_error)?;
+        self.core
+            .verify_selected_context()
+            .map_err(map_core_context_error)?;
+        Ok(())
+    }
+
+    async fn prepare_leg(&self) -> Result<Arc<MindcoreMemoryPort>, SpiError> {
+        self.verify_active_context()?;
+        let port = self.core.memory_port().map_err(map_core_context_error)?;
+        port.run_recovery_if_needed().await;
+        Ok(port)
+    }
+
     async fn begin_read(&self) -> Result<Transaction<'_, Sqlite>, SpiError> {
-        self.pool
+        self.core
+            .inner
+            .pool
             .begin()
             .await
             .map_err(|error| internal(format!("failed to begin read transaction: {error}")))
     }
 
     async fn begin_write(&self) -> Result<Transaction<'_, Sqlite>, SpiError> {
-        if self.read_only {
+        if self.core.inner.access == CoreAccess::ReadOnly {
             return Err(not_authorized(
                 "memory settlement write refused on read-only core access".to_owned(),
             ));
         }
-        nexus_local_db::begin_immediate(&self.pool)
+        nexus_local_db::begin_immediate(&self.core.inner.pool)
             .await
             .map_err(|error| internal(format!("failed to begin write transaction: {error}")))
     }
 
     async fn publish_and_settle_intents(
         &self,
+        port: &MindcoreMemoryPort,
         intents: Vec<crate::memory_workflows::StagedIntent>,
     ) -> Result<(), SpiError> {
+        let publisher = port.publisher();
         for intent in intents {
-            let pending = {
-                let mut read_tx = self.begin_read().await?;
-                let is_pending = memory_journal_is_pending_in_tx(
-                    &mut read_tx,
-                    &intent.receipt_id,
-                    &intent.space_id,
-                )
-                .await
-                .map_err(|error| {
-                    internal(format!(
-                        "staged intent {} could not be verified: {error}",
-                        intent.receipt_id
-                    ))
-                })?;
-                let _ = read_tx.rollback().await;
-                is_pending
-            };
-            if !pending {
-                continue;
+            let result: Result<(), SpiError> = async {
+                let pending = {
+                    let mut read_tx = self.begin_read().await?;
+                    let is_pending = memory_journal_is_pending_in_tx(
+                        &mut read_tx,
+                        &intent.receipt_id,
+                        &intent.space_id,
+                    )
+                    .await
+                    .map_err(|error| {
+                        internal(format!(
+                            "staged intent {} could not be verified: {error}",
+                            intent.receipt_id
+                        ))
+                    })?;
+                    let _ = read_tx.rollback().await;
+                    is_pending
+                };
+                if !pending {
+                    return Ok(());
+                }
+                // Zero SQLite transaction open during file publication I/O.
+                publisher
+                    .publish(&intent.receipt_id, &intent.targets)
+                    .await
+                    .map_err(|error| {
+                        internal(format!("memory file publication failed: {error}"))
+                    })?;
+                let mut tx2 = self.begin_write().await?;
+                self.binding
+                    .settle_staged(&mut tx2, &intent.space_id, &intent.receipt_id)
+                    .await?;
+                commit_tx(tx2).await?;
+                Ok(())
             }
-            // Zero SQLite transaction open during file publication I/O.
-            self.publisher
-                .publish(&intent.receipt_id, &intent.targets)
-                .await
-                .map_err(|error| internal(format!("memory file publication failed: {error}")))?;
-            let mut tx2 = self.begin_write().await?;
-            self.binding
-                .settle_staged(&mut tx2, &intent.space_id, &intent.receipt_id)
-                .await?;
-            commit_tx(tx2).await?;
+            .await;
+            if let Err(error) = result {
+                port.mark_recovery_needed();
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -134,6 +155,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         request: &MemoryRecallRequest,
         plan: &KnowledgeReadPlan,
     ) -> Result<RecallSnapshot, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -150,6 +172,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         identity: &EmbeddingIdentity,
         expected: &[PageFact],
     ) -> Result<PageVectors, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -165,6 +188,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         request: &MemoryCaptureRequest,
         body: &Value,
     ) -> Result<nexus_creator_memory::workflows::CaptureOutcome, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_write().await?;
         let outcome = self
             .binding
@@ -181,6 +205,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         body: &Value,
         pending_candidate_ids: &[&str],
     ) -> Result<(), SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_write().await?;
         self.binding
             .record_absorb_pending(&mut tx, principal, request, body, pending_candidate_ids)
@@ -195,6 +220,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         candidate_id: &str,
         max_items: u64,
     ) -> Result<AbsorbSnapshot, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -210,6 +236,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         request: &MemoryCandidatesReviewRequest,
         cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
+        let port = self.prepare_leg().await?;
         let (settled, intents) = {
             let mut tx1 = self.begin_write().await?;
             let (result, intents) = {
@@ -231,7 +258,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
             commit_tx(tx1).await?;
             (settled, intents)
         };
-        self.publish_and_settle_intents(intents).await?;
+        self.publish_and_settle_intents(&port, intents).await?;
         Ok(settled)
     }
 
@@ -243,6 +270,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         dismiss: &MemoryCandidatesDismissRequest,
         cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
+        let port = self.prepare_leg().await?;
         let (settled, intents) = {
             let mut tx1 = self.begin_write().await?;
             let (result, intents) = {
@@ -264,7 +292,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
             commit_tx(tx1).await?;
             (settled, intents)
         };
-        self.publish_and_settle_intents(intents).await?;
+        self.publish_and_settle_intents(&port, intents).await?;
         Ok(settled)
     }
 
@@ -274,6 +302,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         space_id: &str,
         idempotency_key: &str,
     ) -> Result<Option<String>, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -289,6 +318,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         space_id: &str,
         record_id: &str,
     ) -> Result<Option<SettledRecord>, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -308,6 +338,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         plan: &KnowledgeReadPlan,
         knowledge_budget: usize,
     ) -> Result<KnowledgePack, SpiError> {
+        self.prepare_leg().await?;
         if fills.is_empty() {
             let mut tx = self.begin_read().await?;
             let outcome = self
@@ -351,6 +382,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         identity: &EmbeddingIdentity,
         fills: &[RecordFill],
     ) -> Result<(), SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_write().await?;
         self.binding
             .fill_record_vectors(&mut tx, principal, space_id, identity, fills)
@@ -366,6 +398,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         holder: &CognitionReference,
         max_items: u64,
     ) -> Result<DeliberateSnapshot, SpiError> {
+        self.prepare_leg().await?;
         let mut tx = self.begin_read().await?;
         let outcome = self
             .binding
@@ -386,7 +419,8 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         cited: &[CitedRecord],
         deadline: Instant,
     ) -> Result<u64, SpiError> {
-        if self.read_only {
+        self.prepare_leg().await?;
+        if self.core.inner.access == CoreAccess::ReadOnly {
             return Err(not_authorized(
                 "cognition commit refused on read-only core access".to_owned(),
             ));
@@ -397,7 +431,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
         let mut tx = self.begin_write().await?;
         let revision = self
             .binding
-            .commit_cognition(
+            .append_cognition_checked(
                 &mut tx,
                 principal,
                 space_id,
@@ -406,6 +440,7 @@ impl WorkflowBinding for PerLegWorkflowBinding {
                 expected_carrier_revision,
                 record,
                 cited,
+                self.binding.knowledge_scope(),
                 deadline,
             )
             .await?;
@@ -475,21 +510,17 @@ pub struct MindFrameAssemblyInput {
 
 impl CoreService {
     /// Construct a production per-leg short-transaction settlement driver over
-    /// the existing guarded workspace pool and pinned [`EffectPublisher`].
+    /// the existing guarded workspace pool and pinned [`MindcoreMemoryPort`].
     ///
     /// # Errors
-    /// Returns [`CoreError::Closing`] after a close began.
+    /// Returns [`CoreError::Closing`] after a close began or
+    /// [`CoreError::AuthRequired`] when the active creator/workspace changed.
     pub fn settlement_driver(&self) -> CoreResult<NexusSettlementDriver> {
         self.ensure_open()?;
-        let publisher = self.memory_port()?.publisher();
-        let read_only = self.inner.access == CoreAccess::ReadOnly;
+        self.verify_selected_context()?;
+        self.memory_port()?;
         Ok(NexusSettlementDriver {
-            per_leg: PerLegWorkflowBinding::new(
-                self.inner.pool.clone(),
-                NexusWorkflowBinding::new(),
-                publisher,
-                read_only,
-            ),
+            per_leg: PerLegWorkflowBinding::new(self.clone(), NexusWorkflowBinding::new()),
         })
     }
 
@@ -497,21 +528,20 @@ impl CoreService {
     /// to an admitted `kb_key_blocks` read scope.
     ///
     /// # Errors
-    /// Returns [`CoreError::Closing`] after a close began.
+    /// Returns [`CoreError::Closing`] after a close began or
+    /// [`CoreError::AuthRequired`] when the active creator/workspace changed.
     pub fn settlement_driver_with_scope(
         &self,
         scope: KnowledgeReadScope,
         exclude_carrier_id: Option<String>,
     ) -> CoreResult<NexusSettlementDriver> {
         self.ensure_open()?;
-        let publisher = self.memory_port()?.publisher();
-        let read_only = self.inner.access == CoreAccess::ReadOnly;
+        self.verify_selected_context()?;
+        self.memory_port()?;
         Ok(NexusSettlementDriver {
             per_leg: PerLegWorkflowBinding::new(
-                self.inner.pool.clone(),
+                self.clone(),
                 NexusWorkflowBinding::with_knowledge_scope(scope, exclude_carrier_id),
-                publisher,
-                read_only,
             ),
         })
     }
@@ -539,6 +569,7 @@ impl CoreService {
                 resource: "cognition: read-only core access".to_owned(),
             });
         }
+        self.memory_port()?.run_recovery_if_needed().await;
         let deadline = Instant::now() + request.timeout;
         if Instant::now() >= deadline {
             return Err(map_spi_error(SpiError::DeadlineExceeded));
@@ -590,6 +621,7 @@ impl CoreService {
     ) -> CoreResult<MindFrame> {
         self.ensure_open()?;
         self.verify_selected_context()?;
+        self.memory_port()?.run_recovery_if_needed().await;
         let binding = NexusWorkflowBinding::with_knowledge_scope(
             input.knowledge_scope.clone(),
             input.carrier_entry_id.clone(),
@@ -728,6 +760,18 @@ const fn not_authorized(message: String) -> SpiError {
         message,
         details: None,
     })
+}
+
+fn map_core_context_error(error: CoreError) -> SpiError {
+    match error {
+        CoreError::AuthRequired
+        | CoreError::Forbidden { .. }
+        | CoreError::ForbiddenReason { .. } => {
+            not_authorized(format!("memory settlement context refused: {error}"))
+        }
+        CoreError::Closing => internal("core service is closing or closed".to_owned()),
+        other => internal(format!("memory settlement context error: {other}")),
+    }
 }
 
 fn format_lint_reject(reject: &SpokeReject) -> String {

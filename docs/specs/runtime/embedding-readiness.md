@@ -82,12 +82,17 @@ A derived vector index is **rebuildable data**; the authoritative store is the W
 #[async_trait]
 pub trait EmbeddingProvider: Send + Sync {
     fn identity(&self) -> &EmbeddingIdentity;
+    fn configured_identity(&self) -> Option<&EmbeddingIdentity> {
+        let id = self.identity();
+        id.is_configured().then_some(id)
+    }
     async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingError>;
 }
 ```
 
 - **Async, object-safe.** The platform implementation is network-backed; a synchronous trait would be a stopgap the platform era would have to replace. `async_trait` is the workspace-pinned, repo-standard mechanism (used by `nexus-spoke-adapter`, `nexus-knowledge`, …), keeps the trait object-safe for `Arc<dyn EmbeddingProvider>` sharing, and adds no new external dependency. `Send + Sync` supertraits are required: the provider is shared across async daemon tasks.
-- **OSS ships `NoEmbeddings`** — the only implementation in this repo — returning `EmbeddingError::Unavailable`. It documents the OSS posture and lets consumers be written against the trait before the platform lands.
+- **`configured_identity()` default helper.** Returns `Some(self.identity())` when `self.identity().is_configured()` holds and `None` when unconfigured (including OSS `NoEmbeddings`), allowing readiness bridges and verifiers (`verify_stamp` / `verify_index`) to observe an absent provider without relying on sentinel fields.
+- **OSS ships `NoEmbeddings`** — the only implementation in this repo — returning `None` from `configured_identity()` and `EmbeddingError::Unavailable` from `embed()`. It documents the OSS posture and lets consumers be written against the trait before the platform lands.
 - **Platform injection point (no OSS config surface):** the platform constructs its provider and injects it as `Arc<dyn EmbeddingProvider>` at the **daemon composition root**, passing it into the moment-context-assembly / future memory consumers. Provider construction, credentials, endpoints, and model selection are owned **entirely platform-side**. The OSS config surface gains **nothing**: no config keys, no environment variables, no CLI flags, no docs referencing providers, API keys, provider URLs, or model downloads. When no platform injection exists, the constructed value is `NoEmbeddings`.
 - `dim` is part of identity; providers must not return vectors whose length ≠ declared `dim` (the verifier treats this as corruption → `RebuildRequired`).
 

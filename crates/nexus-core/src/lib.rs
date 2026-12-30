@@ -109,8 +109,8 @@ pub use home::CoreHomeService;
 pub use host::HostHandle;
 pub use knowledge::QueueKbExtractParams;
 pub use memory::{
-    CharacterTomBeliefRow, CharacterTomListQuery, CharacterTomPage, CharacterTomRecordInput,
-    CharacterTomService, MemoryRevision,
+    preview_capture_pending_review, CharacterTomBeliefRow, CharacterTomListQuery, CharacterTomPage,
+    CharacterTomRecordInput, CharacterTomService, MemoryRevision,
 };
 /// The review-drain step-point a deterministic concurrency regression arms
 /// (NXM-5 Task 2 fix round 2, finding F1). Test builds only.
