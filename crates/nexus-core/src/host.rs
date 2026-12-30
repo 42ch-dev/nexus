@@ -395,12 +395,13 @@ async fn native_scan_entries(
                 }
             };
             let installed = command_on_path(probe_dirs, &launch_command);
+            let description = discovery::harness_entry_hint(&entry.provider_id.0, installed);
             NexusAgentScanEntry {
                 name: entry.display_name,
                 installed,
                 launch_command: Some(launch_command),
                 launch_args,
-                description: None,
+                description,
                 icon_url: None,
                 registry_agent_id: Some(entry.provider_id.to_string()),
                 protocol_kind: Some(wire_scan_protocol(entry.protocol_kind)),
@@ -801,6 +802,8 @@ pub fn host_runtime(workspace_root: &Path, config: AgentHostConfig) -> Arc<dyn H
     ))
 }
 
+static SUBREAPER_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 /// Start an agents-hub-backed Host runtime from an admitted start config.
 ///
 /// Validates the config path and workspace boundary, resolves the retained
@@ -858,6 +861,16 @@ pub async fn start_host_runtime(config: HostStartConfig) -> HostResult<Arc<dyn H
         }
     }
     let workspace_root = validate_workspace_path(&config.workspace_root)?;
+    SUBREAPER_INIT.get_or_init(|| {
+        if let Err(err) = agents_hub::enable_host_child_subreaper() {
+            tracing::warn!(
+                target: "nexus_core::host",
+                category = err.category(),
+                stage = err.failure_stage(),
+                "child subreaper setup refused; continuing without subreaper"
+            );
+        }
+    });
     let host_config = if let Some(host_config) = config.host_config {
         validate_agent_host_config_providers(&host_config)?;
         host_config
@@ -3581,6 +3594,14 @@ mod scan_tests {
         assert!(
             probe_dir.installed,
             "an executable under probe_dirs must mark the provider installed"
+        );
+        assert_eq!(
+            cwd_only.description,
+            discovery::harness_entry_hint("dsh-native", false)
+        );
+        assert_eq!(
+            probe_dir.description,
+            discovery::harness_entry_hint("dsh-native", true)
         );
     }
 

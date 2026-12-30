@@ -379,6 +379,56 @@ impl HostError {
             Self::InternalHostError { .. } => "internal_host_error",
         }
     }
+
+    /// Return the sanitized diagnostic source string, when attached.
+    #[must_use]
+    pub fn diagnostic_source(&self) -> Option<&str> {
+        match self {
+            Self::LaunchFailed { source, .. }
+            | Self::ProviderProtocolError { source, .. }
+            | Self::InternalHostError { source, .. } => source.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Return the lifecycle failure stage when present.
+    ///
+    /// Returns the explicit `stage` field for [`Self::OperationTimeout`], or
+    /// extracts `stage=<value>` from sanitized diagnostic metadata carried in
+    /// `diagnostic_source()` or a trailing `(code=..., stage=...)` suffix.
+    #[must_use]
+    pub fn failure_stage(&self) -> Option<&str> {
+        match self {
+            Self::OperationTimeout { stage, .. } => Some(stage.as_str()),
+            Self::LaunchFailed { source, .. }
+            | Self::ProviderProtocolError { source, .. }
+            | Self::InternalHostError { source, .. } => {
+                source.as_deref().and_then(parse_stage_from_diagnostic)
+            }
+            Self::ProviderUnavailable { message, .. }
+            | Self::CapabilityUnsupported { message, .. }
+            | Self::PolicyDenied { message, .. }
+            | Self::CleanupUnconfirmed { message, .. }
+            | Self::OperationCancelled { message, .. } => parse_stage_from_message(message),
+            Self::OwnerWorkspaceMismatch { .. } => None,
+        }
+    }
+}
+
+fn parse_stage_from_diagnostic(diagnostic: &str) -> Option<&str> {
+    diagnostic.split(',').find_map(|part| {
+        let value = part.trim().strip_prefix("stage=")?;
+        (!value.is_empty()).then_some(value)
+    })
+}
+
+fn parse_stage_from_message(message: &str) -> Option<&str> {
+    let (_, suffix) = message.rsplit_once(" (")?;
+    let diagnostic = suffix.strip_suffix(')')?;
+    if !diagnostic.starts_with("code=") {
+        return None;
+    }
+    parse_stage_from_diagnostic(diagnostic)
 }
 
 impl std::fmt::Display for HostError {
@@ -964,6 +1014,30 @@ impl CapabilityDescriptor {
     pub const fn from_support_set(support: &agents_hub::CapabilitySupportSet) -> Self {
         Self::from_capabilities(&support.to_capabilities())
     }
+
+    /// Projects `agents-hub` capabilities together with a binding adaptation
+    /// row so `set_model` reflects driver capability honestly.
+    #[must_use]
+    pub const fn from_capabilities_and_adaptation(
+        capabilities: &agents_hub::Capabilities,
+        adaptation: &agents_hub::ProfileBindingAdaptation,
+    ) -> Self {
+        let mut descriptor = Self::from_capabilities(capabilities);
+        descriptor.set_model = adaptation.supports_set_model;
+        descriptor
+    }
+
+    /// Projects an `agents-hub` [`agents_hub::ProfileBindingAdaptation`] onto
+    /// the retained descriptor, keeping `set_model` aligned with
+    /// `adaptation.supports_set_model`.
+    #[must_use]
+    pub const fn from_profile_binding_adaptation(
+        adaptation: &agents_hub::ProfileBindingAdaptation,
+    ) -> Self {
+        let mut descriptor = Self::from_support_set(&adaptation.support);
+        descriptor.set_model = adaptation.supports_set_model;
+        descriptor
+    }
 }
 
 /// Static descriptor for a discovered provider.
@@ -1424,5 +1498,99 @@ mod tests {
         assert!(!from_support.cancellation);
         assert!(!from_support.session_restore);
         assert!(!from_support.mcp_stdio);
+    }
+
+    #[test]
+    fn host_error_failure_stage_and_diagnostic_source_helpers() {
+        let timeout = HostError::timeout("initialize", "operation timed out");
+        assert_eq!(timeout.failure_stage(), Some("initialize"));
+        assert_eq!(timeout.diagnostic_source(), None);
+
+        let launch = HostError::launch_failed(
+            "agents-hub",
+            "launch failed",
+            Some("code=SPAWN_FAILED, recovery=retry, stage=spawn, exit_code=127".to_string()),
+        );
+        assert_eq!(launch.failure_stage(), Some("spawn"));
+        assert_eq!(
+            launch.diagnostic_source(),
+            Some("code=SPAWN_FAILED, recovery=retry, stage=spawn, exit_code=127")
+        );
+
+        let protocol = HostError::protocol_error(
+            "provider unavailable",
+            Some(
+                "code=PROTOCOL_ERROR, recovery=retry, stage=stream, protocol_code=-32602"
+                    .to_string(),
+            ),
+        );
+        assert_eq!(protocol.failure_stage(), Some("stream"));
+        assert!(protocol
+            .diagnostic_source()
+            .is_some_and(|src| src.contains("protocol_code=-32602")));
+
+        let unavailable = HostError::provider_unavailable(
+            "agents-hub",
+            "not installed (code=NOT_INSTALLED, recovery=external_action, stage=discovery)",
+        );
+        assert_eq!(unavailable.failure_stage(), Some("discovery"));
+        assert_eq!(unavailable.diagnostic_source(), None);
+
+        let plain = HostError::policy_denied("session limit reached (stage=fake)");
+        assert_eq!(plain.failure_stage(), None);
+        assert_eq!(plain.diagnostic_source(), None);
+    }
+
+    #[test]
+    fn capability_descriptor_from_adaptation_projects_set_model() {
+        let support = CapabilitySupportSet {
+            streaming: CapabilitySupport::Supported,
+            cancel: CapabilitySupport::Supported,
+            permission_policy: CapabilitySupport::NotImplemented,
+            mcp_injection: CapabilitySupport::ProtocolUnsupported,
+            resume: CapabilitySupport::Supported,
+        };
+        let adaptation = agents_hub::ProfileBindingAdaptation::new(
+            "agentic".to_string(),
+            agents_hub::SessionProfile::Agentic,
+            agents_hub::AdaptationStatus::Ready,
+            agents_hub::AdaptationReason::None,
+            Some(agents_hub::DriverId::PiRpc),
+            support,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            agents_hub::PureReasoningSupport::all(CapabilitySupport::ProtocolUnsupported),
+            agents_hub::StructuredShotSupport::all(CapabilitySupport::ProtocolUnsupported),
+            agents_hub::HostAuthStatus::Unobserved,
+        )
+        .with_supports_set_model(true);
+
+        let from_adaptation = CapabilityDescriptor::from_profile_binding_adaptation(&adaptation);
+        assert!(from_adaptation.set_model);
+        assert!(from_adaptation.streaming);
+        assert!(from_adaptation.cancellation);
+        assert!(from_adaptation.session_restore);
+        assert!(!from_adaptation.mcp_stdio);
+
+        let capabilities = Capabilities {
+            streaming: true,
+            cancel: false,
+            permission_policy: false,
+            mcp_injection: true,
+            resume: false,
+        };
+        let combined = CapabilityDescriptor::from_capabilities_and_adaptation(
+            &capabilities,
+            &adaptation.clone().with_supports_set_model(false),
+        );
+        assert!(!combined.set_model);
+        assert!(combined.streaming);
+        assert!(!combined.cancellation);
+        assert!(combined.mcp_stdio);
+        assert!(!combined.session_restore);
     }
 }

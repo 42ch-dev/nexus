@@ -25,10 +25,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ::agents_hub::{
-    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup,
-    FrameSink, McpServer, McpTransport, ModelSelection, PermissionMode, ProbeEnv, ReclaimProof,
-    Refusal, Refused, RuntimeHandle, Session, SessionOptions, SessionProfile, TreeExit, TurnFrame,
-    TurnRequest, VerifiedRuntime,
+    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup, DriverId,
+    FrameSink, McpServer, McpTransport, ModelSelection, PermissionMode, ProbeEnv,
+    ProfileBindingAdaptation, ReclaimProof, Refusal, Refused, RuntimeHandle, Session,
+    SessionOptions, SessionProfile, TreeExit, TurnFrame, TurnRequest, VerifiedRuntime,
 };
 use async_trait::async_trait;
 use nexus_contracts::generated::core::ProviderHostEvent;
@@ -40,8 +40,8 @@ use super::discovery;
 use super::types::{
     AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, HostContentBlock, HostError,
     HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult, HostSession,
-    HostSessionId, McpServerConfig, ProbeRequest, ProviderCatalogEntry, ProviderHealth, ProviderId,
-    SessionOwner, SessionState,
+    HostSessionId, McpServerConfig, ProbeRequest, PromptPermissionScope, ProviderCatalogEntry,
+    ProviderHealth, ProviderId, SessionOwner, SessionState,
 };
 use super::wire::{WireMapError, WireTurn};
 use super::{HostRuntime, MAX_PENDING_MESSAGES_PER_OP};
@@ -136,6 +136,8 @@ enum CloseOutcome {
 /// One live session entry in the runtime registry.
 struct SessionEntry {
     provider_id: ProviderId,
+    driver_id: Option<DriverId>,
+    supports_persist_session: bool,
     owner: SessionOwner,
     session: Arc<dyn Session>,
     capabilities: CapabilityDescriptor,
@@ -414,6 +416,48 @@ impl HubRuntime {
             .map(|entry| entry.capabilities.clone())
     }
 
+    /// Whether a retained session's driver supports persistent sessions.
+    #[must_use]
+    pub fn session_supports_persist(&self, session_id: &HostSessionId) -> Option<bool> {
+        self.lock_state()
+            .entries
+            .get(session_id)
+            .map(|entry| entry.supports_persist_session)
+    }
+
+    /// Inspect the unified adaptation row for `provider_id` and `profile`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::ProviderUnavailable`] when the provider runtime is
+    /// not registered, or a mapped refusal from `agents-hub`.
+    pub fn inspect_provider_profile(
+        &self,
+        provider_id: &ProviderId,
+        profile: SessionProfile,
+    ) -> HostResult<ProfileBindingAdaptation> {
+        let runtime = self.resolve_runtime(provider_id)?;
+        self.hub
+            .inspect_profile(&runtime, profile)
+            .map_err(|refused| refusal_to_host_error(&refused, "capability"))
+    }
+
+    /// List session profiles supported by registered drivers for `provider_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::ProviderUnavailable`] when the provider runtime is
+    /// not registered, or a mapped refusal from `agents-hub`.
+    pub fn provider_supported_profiles(
+        &self,
+        provider_id: &ProviderId,
+    ) -> HostResult<Vec<SessionProfile>> {
+        let runtime = self.resolve_runtime(provider_id)?;
+        self.hub
+            .supported_profiles(&runtime)
+            .map_err(|refused| refusal_to_host_error(&refused, "capability"))
+    }
+
     /// Translate agents-hub capability support into the retained descriptor.
     ///
     /// Only proven `CapabilitySupport::Supported` capabilities become `true`;
@@ -428,6 +472,11 @@ impl HubRuntime {
         &self,
         runtime: &RuntimeHandle,
     ) -> HostResult<CapabilityDescriptor> {
+        if let Ok(adaptation) = self.hub.inspect_profile(runtime, SessionProfile::Agentic) {
+            return Ok(CapabilityDescriptor::from_profile_binding_adaptation(
+                &adaptation,
+            ));
+        }
         let support = self
             .hub
             .capability_support_for(runtime, SessionProfile::Agentic)
@@ -546,12 +595,27 @@ impl HubRuntime {
                     return Err(error);
                 }
             };
-        let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
+        let adaptation = self
+            .hub
+            .inspect_profile(runtime, SessionProfile::Agentic)
+            .ok();
+        let driver_id = adaptation.as_ref().and_then(|row| row.driver);
+        let supports_persist_session = adaptation
+            .as_ref()
+            .is_some_and(|row| row.supports_persist_session);
+        let capabilities = adaptation.as_ref().map_or_else(
+            || CapabilityDescriptor::from_capabilities(&session.capabilities()),
+            |row| {
+                CapabilityDescriptor::from_capabilities_and_adaptation(&session.capabilities(), row)
+            },
+        );
         let session: Arc<dyn Session> = Arc::from(session);
         let session_id = HostSessionId::new();
         let created_at = chrono::Utc::now();
         let entry = SessionEntry {
             provider_id: provider_id.clone(),
+            driver_id,
+            supports_persist_session,
             owner: owner.clone(),
             session,
             capabilities: capabilities.clone(),
@@ -678,6 +742,27 @@ impl HubRuntime {
             },
             session.1,
         ))
+    }
+
+    fn validate_session_prompt_scope(
+        &self,
+        session_id: &HostSessionId,
+        permission_scope: Option<PromptPermissionScope>,
+    ) -> HostResult<()> {
+        let target = {
+            let state = self.lock_state();
+            if state.shutdown {
+                return Err(HostError::internal("host not started"));
+            }
+            state
+                .entries
+                .get(session_id)
+                .map(|entry| (entry.provider_id.clone(), entry.driver_id))
+        };
+        if let Some((provider_id, driver_id)) = target {
+            validate_prompt_permission_scope(&provider_id, driver_id, permission_scope)?;
+        }
+        Ok(())
     }
 
     fn session_handle(&self, session_id: &HostSessionId) -> HostResult<Arc<dyn Session>> {
@@ -823,6 +908,8 @@ impl HubRuntime {
             session_id.clone(),
             SessionEntry {
                 provider_id: ProviderId::new("test"),
+                driver_id: None,
+                supports_persist_session: false,
                 owner,
                 session,
                 capabilities,
@@ -863,15 +950,13 @@ impl HostRuntime for HubRuntime {
         op: HostOperation,
     ) -> HostResult<HostEventStream> {
         match op {
-            HostOperation::Prompt { op_id, content, .. } => {
-                let prompt = content
-                    .into_iter()
-                    .filter_map(|block| match block {
-                        HostContentBlock::Text { text } => Some(text),
-                        HostContentBlock::ResourceLink { .. } => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+            HostOperation::Prompt {
+                op_id,
+                content,
+                permission_scope,
+            } => {
+                self.validate_session_prompt_scope(&session_id, permission_scope)?;
+                let prompt = prompt_text(content);
                 let (session, guard, provider_id) = self.begin_operation(&session_id, &op_id)?;
                 let broadcast = self.broadcast.clone();
                 let catalog = Arc::clone(&self.catalog);
@@ -1374,24 +1459,132 @@ fn reclaim_unconfirmed_detail(proof: &ReclaimProof) -> String {
     }
 }
 
-fn refusal_to_host_error(refused: &Refused, stage: &str) -> HostError {
+/// Validate an explicit [`PromptPermissionScope`] before admitting a turn.
+///
+/// ACP enforces `PermissionMode::DenyAll` with a fail-closed approval handler
+/// and ignores explicit scopes. Claude/Codex native providers reject any
+/// explicit scope. DSH and all other providers allow only the all-false
+/// deny-all scope.
+pub(crate) fn validate_prompt_permission_scope(
+    provider_id: &ProviderId,
+    driver_id: Option<DriverId>,
+    scope: Option<PromptPermissionScope>,
+) -> HostResult<()> {
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    if matches!(driver_id, Some(DriverId::Acp)) {
+        return Ok(());
+    }
+    if matches!(driver_id, Some(DriverId::Claude | DriverId::Codex))
+        || matches!(provider_id.0.as_str(), "claude-native" | "codex-native")
+    {
+        return Err(HostError::capability_unsupported(
+            provider_id.clone(),
+            "permission_scope",
+            "claude/codex native providers reject explicit PromptPermissionScope",
+        ));
+    }
+    if matches!(driver_id, Some(DriverId::Dsh)) || provider_id.0 == "dsh-native" {
+        return if !scope.allow_read && !scope.allow_write && !scope.allow_destructive {
+            Ok(())
+        } else {
+            Err(HostError::capability_unsupported(
+                provider_id.clone(),
+                "permission_scope",
+                "dsh native provider accepts only the all-false deny-all PromptPermissionScope",
+            ))
+        };
+    }
+    if !scope.allow_read && !scope.allow_write && !scope.allow_destructive {
+        Ok(())
+    } else {
+        Err(HostError::capability_unsupported(
+            provider_id.clone(),
+            "permission_scope",
+            "provider enforces DenyAll and rejects non-deny-all PromptPermissionScope",
+        ))
+    }
+}
+
+fn prompt_text(content: Vec<HostContentBlock>) -> String {
+    content
+        .into_iter()
+        .filter_map(|block| match block {
+            HostContentBlock::Text { text } => Some(text),
+            HostContentBlock::ResourceLink { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Enable Linux `PR_SET_CHILD_SUBREAPER` so orphan provider descendants are
+/// reparented to this host for deterministic reclaim.
+///
+/// # Errors
+///
+/// Returns a mapped [`HostError`] on Linux when the syscall is refused (for
+/// example under seccomp). Always returns `Ok(())` on non-Linux platforms.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(clippy::missing_const_for_fn) // Linux invokes PR_SET_CHILD_SUBREAPER; keep signature consistent
+)]
+pub fn enable_host_child_subreaper() -> HostResult<()> {
+    #[cfg(target_os = "linux")]
+    {
+        ::agents_hub::enable_child_subreaper()
+            .map_err(|refused| refusal_to_host_error(&refused, "reclaim"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(())
+    }
+}
+
+/// Validate a structured-output JSON schema against `agents-hub`'s portable
+/// strict-object subset.
+///
+/// # Errors
+///
+/// Returns a mapped [`HostError`] when the schema leaves the portable subset.
+pub fn validate_structured_output_schema(schema: &serde_json::Value) -> HostResult<()> {
+    ::agents_hub::validate_portable_output_schema(schema)
+        .map_err(|refused| refusal_to_host_error(&refused, "schema_validation"))
+}
+
+fn refusal_to_host_error(refused: &Refused, fallback_stage: &str) -> HostError {
+    let stage = discovery::refusal_stage_or(refused, fallback_stage);
+    tracing::warn!(
+        target: "nexus_core::host::refusal",
+        refusal_code = refused.code.as_str(),
+        recovery_class = refused.code.recovery_class().as_str(),
+        stage = stage,
+        exit_code = refused.exit_code(),
+        protocol_code = refused.protocol_code(),
+        prompt_dispatched = refused.prompt_dispatched,
+        "agents-hub refused operation"
+    );
     let message = discovery::safe_refusal_message(refused);
+    let diagnostic = discovery::format_sanitized_diagnostic(refused);
+    let message_with_diagnostic = discovery::safe_refusal_message_with_diagnostic(refused);
     match refused.code {
-        Refusal::Timeout => HostError::timeout(stage, message),
-        Refusal::Cancelled => HostError::cancelled(message),
+        Refusal::Timeout => HostError::timeout(stage, message_with_diagnostic),
+        Refusal::SpawnFailed => HostError::launch_failed("agents-hub", message, Some(diagnostic)),
+        Refusal::Cancelled => HostError::cancelled(message_with_diagnostic),
         Refusal::DescendantsAlive | Refusal::ReclaimUnverified => {
-            HostError::cleanup_unconfirmed(message)
+            HostError::cleanup_unconfirmed(message_with_diagnostic)
         }
-        Refusal::InvalidInput => HostError::policy_denied(message),
+        Refusal::InvalidInput => HostError::policy_denied(message_with_diagnostic),
         Refusal::Unsupported | Refusal::CapabilityUnproven => {
-            HostError::capability_unsupported("agents-hub", stage, message)
+            HostError::capability_unsupported("agents-hub", stage, message_with_diagnostic)
         }
-        Refusal::SpawnFailed => HostError::launch_failed("agents-hub", message, None),
         Refusal::NotInstalled
         | Refusal::UntrustedFile
         | Refusal::UnknownRuntime
-        | Refusal::HandleClosed => HostError::provider_unavailable("agents-hub", message),
-        _ => HostError::protocol_error(message, Some(refused.code.as_str().to_owned())),
+        | Refusal::HandleClosed => {
+            HostError::provider_unavailable("agents-hub", message_with_diagnostic)
+        }
+        _ => HostError::protocol_error(message, Some(diagnostic)),
     }
 }
 
@@ -1406,10 +1599,10 @@ mod tests {
     };
     use agents_hub::{
         AbortObservation, ApprovalKind, Attestation, Capabilities, CapabilitySupport,
-        CapabilitySupportSet, Driver, DriverId, HostAuthStatus, LeaderExit, ProbeReport,
-        ProfileBinding, PureReasoningSupport, ReclaimReason, RuntimeRegistry, Sdk, SessionHandle,
-        SessionOptions, StopReason, StructuredShotSupport, Survivor, ToolCallStatus, Transport,
-        TurnOutcome, VerifiedRuntime,
+        CapabilitySupportSet, Driver, DriverId, FailureStage, HostAuthStatus, LeaderExit,
+        ProbeReport, ProfileBinding, PureReasoningSupport, ReclaimReason, RuntimeRegistry, Sdk,
+        SessionHandle, SessionOptions, StopReason, StructuredShotSupport, Survivor, ToolCallStatus,
+        Transport, TurnOutcome, VerifiedRuntime,
     };
     use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
 
@@ -2877,5 +3070,367 @@ mod tests {
             first_row.created_at, second_row.created_at,
             "list_sessions must not fabricate created_at per query"
         );
+    }
+
+    #[test]
+    fn refusal_to_host_error_preserves_failure_stage_and_diagnostic_codes() {
+        let secret = "SECRET_PROMPT_SENTINEL_REFUSAL_883";
+        for stage in FailureStage::ALL {
+            let refused = Refused::new(Refusal::ProtocolError, secret).with_diagnostic(
+                ::agents_hub::DiagnosticContext::new(*stage)
+                    .with_exit_code(137)
+                    .with_protocol_code(-32099),
+            );
+            let error = refusal_to_host_error(&refused, "fallback");
+            assert_eq!(error.failure_stage(), Some(stage.as_str()));
+            let source = error.diagnostic_source().expect("diagnostic source");
+            assert!(source.contains("code=PROTOCOL_ERROR"));
+            assert!(source.contains("exit_code=137"));
+            assert!(source.contains("protocol_code=-32099"));
+            assert!(!error.to_string().contains(secret));
+        }
+
+        let spawn = refusal_to_host_error(
+            &Refused::new(Refusal::SpawnFailed, secret).with_diagnostic(
+                ::agents_hub::DiagnosticContext::new(FailureStage::Spawn).with_exit_code(127),
+            ),
+            "fallback",
+        );
+        assert_eq!(spawn.category(), "launch_failed");
+        assert_eq!(spawn.failure_stage(), Some("spawn"));
+        assert!(!spawn.to_string().contains(secret));
+
+        let timeout = refusal_to_host_error(
+            &Refused::new(Refusal::Timeout, secret).with_stage(FailureStage::SessionNew),
+            "fallback",
+        );
+        assert_eq!(timeout.category(), "operation_timeout");
+        assert_eq!(timeout.failure_stage(), Some("session_new"));
+        assert!(!timeout.to_string().contains(secret));
+    }
+
+    #[test]
+    fn prompt_permission_scope_validation_is_fail_closed() {
+        let deny_all = PromptPermissionScope {
+            allow_read: false,
+            allow_write: false,
+            allow_destructive: false,
+        };
+        let allow_read = PromptPermissionScope {
+            allow_read: true,
+            allow_write: false,
+            allow_destructive: false,
+        };
+
+        for (provider, driver) in [
+            ("mock-acp", Some(DriverId::Acp)),
+            ("claude-native", Some(DriverId::Claude)),
+            ("codex-native", Some(DriverId::Codex)),
+            ("dsh-native", Some(DriverId::Dsh)),
+            ("pi", Some(DriverId::PiRpc)),
+            ("test", None),
+        ] {
+            assert!(
+                validate_prompt_permission_scope(&ProviderId::new(provider), driver, None).is_ok(),
+                "None scope allowed for {provider}"
+            );
+        }
+
+        // ACP ignores explicit PromptPermissionScope (enforces DenyAll internally).
+        assert!(validate_prompt_permission_scope(
+            &ProviderId::new("mock-acp"),
+            Some(DriverId::Acp),
+            Some(allow_read)
+        )
+        .is_ok());
+
+        // Claude/Codex reject ANY explicit scope including deny-all.
+        for (provider, driver) in [
+            ("claude-native", Some(DriverId::Claude)),
+            ("codex-native", Some(DriverId::Codex)),
+            ("claude-native", None),
+            ("codex-native", None),
+        ] {
+            let err = validate_prompt_permission_scope(
+                &ProviderId::new(provider),
+                driver,
+                Some(deny_all),
+            )
+            .expect_err("claude/codex must reject explicit scope");
+            assert_eq!(err.category(), "capability_unsupported");
+        }
+
+        // DSH, PiRpc, OmpRpc, OmpStructuredShot, and unknown drivers allow only deny-all.
+        for (provider, driver) in [
+            ("dsh-native", Some(DriverId::Dsh)),
+            ("dsh-native", None),
+            ("pi", Some(DriverId::PiRpc)),
+            ("omp", Some(DriverId::OmpRpc)),
+            ("omp", Some(DriverId::OmpStructuredShot)),
+            ("test", None),
+        ] {
+            assert!(
+                validate_prompt_permission_scope(
+                    &ProviderId::new(provider),
+                    driver,
+                    Some(deny_all)
+                )
+                .is_ok(),
+                "all-false deny-all allowed for {provider}"
+            );
+            let err = validate_prompt_permission_scope(
+                &ProviderId::new(provider),
+                driver,
+                Some(allow_read),
+            )
+            .expect_err("non-deny-all scope must be rejected");
+            assert_eq!(err.category(), "capability_unsupported");
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_permission_scope_consumes_no_op_slot_and_never_calls_turn() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let mock = Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_hanging_turn());
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock.clone());
+
+        let err = runtime
+            .exec(
+                session_id.clone(),
+                HostOperation::Prompt {
+                    op_id: HostOperationId::new(),
+                    content: vec![HostContentBlock::Text {
+                        text: "prompt".to_string(),
+                    }],
+                    permission_scope: Some(PromptPermissionScope {
+                        allow_read: true,
+                        allow_write: false,
+                        allow_destructive: false,
+                    }),
+                },
+            )
+            .await
+            .err()
+            .expect("non-deny-all scope must fail closed");
+        assert_eq!(err.category(), "capability_unsupported");
+        assert_eq!(runtime.health().await.expect("health").active_operations, 0);
+        let sessions = runtime.list_sessions().await.expect("sessions");
+        let session = sessions
+            .iter()
+            .find(|entry| entry.id == session_id)
+            .expect("session row");
+        assert!(session.active_op_ids.is_empty());
+        assert!(!mock.cancelled.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn open_session_records_driver_and_supports_persist_session() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let (runtime, provider_id) = probed_runtime(&root, ProbeDriver::ready());
+        let owner = owner("creator-a", &root);
+
+        assert_eq!(
+            runtime
+                .provider_supported_profiles(&provider_id)
+                .expect("supported profiles"),
+            vec![SessionProfile::Agentic]
+        );
+        let adaptation = runtime
+            .inspect_provider_profile(&provider_id, SessionProfile::Agentic)
+            .expect("inspect profile");
+        assert_eq!(adaptation.driver, Some(DriverId::Acp));
+
+        let session = runtime
+            .create_session(create_request(&provider_id, &owner, &root))
+            .await
+            .expect("open session");
+        assert_eq!(runtime.session_supports_persist(&session.id), Some(false));
+        let state = runtime.lock_state();
+        let entry = state.entries.get(&session.id).expect("entry");
+        assert_eq!(entry.driver_id, Some(DriverId::Acp));
+        assert!(!entry.supports_persist_session);
+        drop(state);
+    }
+
+    #[test]
+    fn subreaper_and_portable_output_schema_helpers() {
+        assert!(enable_host_child_subreaper().is_ok());
+
+        let valid = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "note": { "type": ["string", "null"] },
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "nested": {
+                    "type": "object",
+                    "properties": { "ok": { "type": "boolean" } },
+                    "required": ["ok"],
+                    "additionalProperties": false
+                }
+            },
+            "required": ["name", "note", "tags", "nested"],
+            "additionalProperties": false
+        });
+        assert!(validate_structured_output_schema(&valid).is_ok());
+
+        for invalid in [
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "$ref": "#/$defs/x" } },
+                "required": ["x"],
+                "additionalProperties": false
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "oneOf": [{ "type": "string" }] } },
+                "required": ["x"],
+                "additionalProperties": false
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "anyOf": [{ "type": "string" }] } },
+                "required": ["x"],
+                "additionalProperties": false
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "allOf": [{ "type": "string" }] } },
+                "required": ["x"],
+                "additionalProperties": false
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "const": "a" } },
+                "required": ["x"],
+                "additionalProperties": false
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "type": "string" } },
+                "required": ["x"]
+            }),
+            serde_json::json!({
+                "type": "object",
+                "properties": { "x": { "type": "string" } },
+                "additionalProperties": false
+            }),
+            serde_json::json!({ "type": "array", "items": { "type": "string" } }),
+        ] {
+            let err = validate_structured_output_schema(&invalid)
+                .expect_err("invalid schema must be rejected");
+            assert_eq!(err.category(), "policy_denied");
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agents_hub_tracing_open_and_close_emit_closed_set_events_without_secret_echo() {
+        let secret = "SECRET_PROMPT_SENTINEL_LIFECYCLE_419";
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let (runtime, provider_id) = probed_runtime(&root, ProbeDriver::ready());
+        let session_owner = owner("creator-a", &root);
+
+        struct CaptureVisitor(Vec<(String, String)>);
+        impl tracing::field::Visit for CaptureVisitor {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.0.push((field.name().to_owned(), value.to_owned()));
+            }
+            fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+                self.0.push((field.name().to_owned(), value.to_string()));
+            }
+            fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+                self.0.push((field.name().to_owned(), value.to_string()));
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push((field.name().to_owned(), format!("{value:?}")));
+            }
+        }
+        struct CaptureSubscriber {
+            events: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
+        }
+        impl tracing::Subscriber for CaptureSubscriber {
+            fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {
+            }
+            fn event(&self, event: &tracing::Event<'_>) {
+                let mut visitor = CaptureVisitor(Vec::new());
+                event.record(&mut visitor);
+                self.events
+                    .lock()
+                    .expect("lock")
+                    .push((event.metadata().target().to_owned(), visitor.0));
+            }
+            fn enter(&self, _span: &tracing::span::Id) {}
+            fn exit(&self, _span: &tracing::span::Id) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let dispatch = tracing::Dispatch::new(CaptureSubscriber {
+            events: Arc::clone(&events),
+        });
+        // Hold a second live Dispatch so tracing-core's `has_just_one`
+        // fast-path stays false; otherwise a concurrent test thread with
+        // NoSubscriber registering a callsite overwrites its interest to
+        // `never` and hides events from this thread-local subscriber.
+        let _multi_dispatch_guard = tracing::Dispatch::new(CaptureSubscriber {
+            events: Arc::new(Mutex::new(Vec::new())),
+        });
+        let _guard = tracing::dispatcher::set_default(&dispatch);
+        tracing::callsite::rebuild_interest_cache();
+
+        let session = runtime
+            .create_session(create_request(&provider_id, &session_owner, &root))
+            .await
+            .expect("open session");
+        let _ = runtime
+            .run_turn(&session.id, &HostOperationId::new(), secret.to_string())
+            .await
+            .expect("turn");
+        let close = runtime.close_session(&session.id).await.expect("close");
+        assert!(close.is_confirmed());
+
+        let captured = events.lock().expect("lock");
+        let hub_ops: Vec<String> = captured
+            .iter()
+            .filter(|(target, _)| target == "agents_hub")
+            .filter_map(|(_, fields)| {
+                fields
+                    .iter()
+                    .find(|(key, _)| key == "operation")
+                    .map(|(_, value)| value.clone())
+            })
+            .collect();
+        assert!(
+            hub_ops.iter().any(|op| op == "open"),
+            "expected agents_hub open event: {hub_ops:?}"
+        );
+        assert!(
+            hub_ops.iter().any(|op| op == "turn"),
+            "expected agents_hub turn event: {hub_ops:?}"
+        );
+        assert!(
+            hub_ops.iter().any(|op| op == "close"),
+            "expected agents_hub close event: {hub_ops:?}"
+        );
+        for (_, fields) in captured.iter() {
+            for (_, value) in fields {
+                assert!(
+                    !value.contains(secret),
+                    "agents_hub tracing leaked prompt sentinel: {value}"
+                );
+            }
+        }
     }
 }
