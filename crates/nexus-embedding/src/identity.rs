@@ -40,6 +40,16 @@ pub struct EmbeddingIdentity {
 }
 
 impl EmbeddingIdentity {
+    /// Returns `true` when all three string identity components are non-empty
+    /// and `dim > 0`. Returns `false` for the [`crate::NoEmbeddings`] sentinel.
+    #[must_use]
+    pub const fn is_configured(&self) -> bool {
+        !self.provider_id.is_empty()
+            && !self.model_id.is_empty()
+            && !self.model_version.is_empty()
+            && self.dim > 0
+    }
+
     /// Structural equality over all four components — the "same embedding
     /// identity" test the protocol's verifier anchors on.
     #[must_use]
@@ -159,5 +169,30 @@ mod tests {
                 IdentityComponent::Dim,
             ]
         );
+    }
+
+    #[test]
+    fn configured_requires_non_empty_strings_and_positive_dim() {
+        assert!(identity().is_configured());
+        assert!(!EmbeddingIdentity {
+            provider_id: String::new(),
+            ..identity()
+        }
+        .is_configured());
+        assert!(!EmbeddingIdentity {
+            model_id: String::new(),
+            ..identity()
+        }
+        .is_configured());
+        assert!(!EmbeddingIdentity {
+            model_version: String::new(),
+            ..identity()
+        }
+        .is_configured());
+        assert!(!EmbeddingIdentity {
+            dim: 0,
+            ..identity()
+        }
+        .is_configured());
     }
 }

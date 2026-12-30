@@ -1828,3 +1828,155 @@ async fn absorb_replays_and_recovers_journal() {
     assert_eq!(recovered_record.record_id, failed_record_id);
     assert_eq!(recovered_record.text, "The east bell rings at dawn.");
 }
+
+#[tokio::test]
+async fn vector_eviction_retires_identity_and_purges_record() {
+    use nexus_creator_memory::workflows::{
+        mindcore_identity_hash, to_mindcore_identity, NexusEmbeddingIdentity,
+    };
+
+    let env = setup().await;
+    let binding = env.core.workflow_binding();
+    let text_a = "The north tower stands.";
+    let text_b = "The south tower stands.";
+    let (rec_a, rev_a) = create_record(&env, "k-evict-a", text_a).await;
+    let (rec_b, rev_b) = create_record(&env, "k-evict-b", text_b).await;
+
+    let id_1 = NexusEmbeddingIdentity {
+        provider_id: "nexus-platform".to_owned(),
+        model_id: "lore-embed".to_owned(),
+        model_version: "v1".to_owned(),
+        dim: 2,
+    };
+    let id_2 = NexusEmbeddingIdentity {
+        provider_id: "nexus-platform".to_owned(),
+        model_id: "lore-embed".to_owned(),
+        model_version: "v2".to_owned(),
+        dim: 2,
+    };
+    let unconfigured = NexusEmbeddingIdentity {
+        provider_id: String::new(),
+        model_id: String::new(),
+        model_version: String::new(),
+        dim: 0,
+    };
+
+    let mc_id_1 = to_mindcore_identity(&id_1).expect("configured id_1");
+    let mc_id_2 = to_mindcore_identity(&id_2).expect("configured id_2");
+    let hash_1 = match mindcore_identity_hash(&id_1) {
+        SpokeResult::Ok(hash) => hash,
+        SpokeResult::Reject(reject) => panic!("expected hash_1, got {reject:?}"),
+    };
+    let hash_2 = match mindcore_identity_hash(&id_2) {
+        SpokeResult::Ok(hash) => hash,
+        SpokeResult::Reject(reject) => panic!("expected hash_2, got {reject:?}"),
+    };
+
+    // Seed 2 records under both identity partitions.
+    let mut tx = begin_immediate(&env.pool).await;
+    for (rec, rev, text, vec) in [
+        (rec_a.as_str(), rev_a, text_a, [1.0f32, 0.0]),
+        (rec_b.as_str(), rev_b, text_b, [0.0f32, 1.0]),
+    ] {
+        binding
+            .fill_record_vectors(
+                &mut tx,
+                &env.admin,
+                LOCAL_SPACE_ID,
+                &mc_id_1,
+                &[RecordFill {
+                    record: SettledRecord {
+                        record_id: rec.to_owned(),
+                        revision: rev,
+                        text: text.to_owned(),
+                    },
+                    vector: vec.to_vec(),
+                }],
+            )
+            .await
+            .expect("seed id_1 vector");
+        binding
+            .fill_record_vectors(
+                &mut tx,
+                &env.admin,
+                LOCAL_SPACE_ID,
+                &mc_id_2,
+                &[RecordFill {
+                    record: SettledRecord {
+                        record_id: rec.to_owned(),
+                        revision: rev,
+                        text: text.to_owned(),
+                    },
+                    vector: vec.to_vec(),
+                }],
+            )
+            .await
+            .expect("seed id_2 vector");
+    }
+
+    // Unconfigured identity must be refused with SpiError::InvalidInput.
+    let refused = binding
+        .retire_nexus_embedding_identity(&mut tx, &unconfigured)
+        .await
+        .expect_err("unconfigured identity must be refused");
+    assert!(
+        matches!(refused, SpiError::InvalidInput(_)),
+        "expected InvalidInput, got {refused:?}"
+    );
+
+    // Empty/whitespace record id must be refused with SpiError::InvalidInput.
+    let refused_rec = binding
+        .purge_record_vectors(&mut tx, "   ")
+        .await
+        .expect_err("blank record_id must be refused");
+    assert!(
+        matches!(refused_rec, SpiError::InvalidInput(_)),
+        "expected InvalidInput, got {refused_rec:?}"
+    );
+
+    // Retire identity 1: exactly 2 rows deleted; identity 2 rows untouched.
+    let retired = binding
+        .retire_nexus_embedding_identity(&mut tx, &id_1)
+        .await
+        .expect("retire id_1");
+    assert_eq!(retired, 2);
+
+    let count_id1: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE identity_hash = ?")
+            .bind(&hash_1)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    let count_id2: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE identity_hash = ?")
+            .bind(&hash_2)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(count_id1, 0);
+    assert_eq!(count_id2, 2);
+
+    // Purge record A: exactly 1 remaining row deleted; record B untouched.
+    let purged = binding
+        .purge_record_vectors(&mut tx, &rec_a)
+        .await
+        .expect("purge rec_a");
+    assert_eq!(purged, 1);
+
+    let remaining_a: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE record_id = ?")
+            .bind(&rec_a)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    let remaining_b: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_embedding_vectors WHERE record_id = ?")
+            .bind(&rec_b)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(remaining_a, 0);
+    assert_eq!(remaining_b, 1);
+
+    tx.commit().await.unwrap();
+}

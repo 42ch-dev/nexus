@@ -4629,6 +4629,7 @@ dependencies = [
  "mindcore-sqlite",
  "nexus-contracts",
  "nexus-creator",
+ "nexus-embedding",
  "nexus-home-layout",
  "nexus-local-db",
  "serde",

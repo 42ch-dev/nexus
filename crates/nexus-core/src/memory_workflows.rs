@@ -15,16 +15,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nexus_creator_memory::journal::EffectPublisher;
 use nexus_creator_memory::workflows::{
-    append_cognition_record, carrier_record_violation, carrier_records, page_fact, vectors,
-    AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState, CaptureOutcome,
-    CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind, DeliberateSnapshot,
-    EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan, MemoryAdapter,
-    MemoryCandidate, MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest,
+    append_cognition_record, carrier_record_violation, carrier_records, page_fact,
+    to_mindcore_identity, vectors, AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState,
+    CaptureOutcome, CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind,
+    DeliberateSnapshot, EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan,
+    MemoryAdapter, MemoryCandidate, MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest,
     MemoryCaptureRequest, MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest,
-    MemoryRepository, MemoryStage, PageFact, PageVector, PageVectors, PlacementScope, Principal,
-    RecallSnapshot, ReceiptKey, ReceiptRead, ReceiptState, RecordFill, RetainedRecord,
-    ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId, SpiError,
-    SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
+    MemoryRepository, MemoryStage, NexusEmbeddingIdentity, PageFact, PageVector, PageVectors,
+    PlacementScope, Principal, RecallSnapshot, ReceiptKey, ReceiptRead, ReceiptState, RecordFill,
+    RetainedRecord, ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId,
+    SpiError, SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
 };
 use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryRecord, KnowledgeOwnerRef};
 use nexus_local_db::kb_store::{
@@ -836,6 +836,62 @@ impl NexusWorkflowBinding {
             }
         }
         Ok(())
+    }
+
+    /// Delete every vector row stored under `identity` on the caller's
+    /// borrowed transaction.
+    ///
+    /// # Errors
+    /// Propagates identity-hash validation and vector-delete refusals.
+    pub async fn retire_embedding_identity(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        identity: &EmbeddingIdentity,
+    ) -> Result<u64, SpiError> {
+        let identity_hash = vector_identity(identity)?;
+        match vectors::delete_identity_vectors(&mut **tx, &identity_hash).await {
+            SpokeResult::Ok(deleted) => Ok(deleted),
+            SpokeResult::Reject(reject) => Err(SpiError::Settlement(reject)),
+        }
+    }
+
+    /// Delete every vector row stored under a configured `nexus-embedding`
+    /// identity on the caller's borrowed transaction.
+    ///
+    /// # Errors
+    /// Returns [`SpiError::InvalidInput`] for an unconfigured identity and
+    /// propagates any vector-delete refusal.
+    pub async fn retire_nexus_embedding_identity(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        identity: &NexusEmbeddingIdentity,
+    ) -> Result<u64, SpiError> {
+        let mindcore_identity = to_mindcore_identity(identity).ok_or_else(|| {
+            SpiError::InvalidInput("embedding identity is not configured".to_owned())
+        })?;
+        self.retire_embedding_identity(tx, &mindcore_identity).await
+    }
+
+    /// Delete every vector row stored for `record_id` across all embedding
+    /// identities on the caller's borrowed transaction.
+    ///
+    /// # Errors
+    /// Returns [`SpiError::InvalidInput`] for an empty/whitespace `record_id`
+    /// and propagates any vector-delete refusal.
+    pub async fn purge_record_vectors(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        record_id: &str,
+    ) -> Result<u64, SpiError> {
+        if record_id.trim().is_empty() {
+            return Err(SpiError::InvalidInput(
+                "record_id must not be empty".to_owned(),
+            ));
+        }
+        match vectors::delete_record_vectors(&mut **tx, record_id).await {
+            SpokeResult::Ok(deleted) => Ok(deleted),
+            SpokeResult::Reject(reject) => Err(SpiError::Settlement(reject)),
+        }
     }
 
     /// Read one deliberation snapshot: the subject's authorized memory page

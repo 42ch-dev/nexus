@@ -271,6 +271,12 @@ impl MindcoreMemoryPort {
         MAX_PAGE_SIZE_BOUND
     }
 
+    /// Borrow the port's effect publisher.
+    #[must_use]
+    pub fn publisher(&self) -> Arc<dyn EffectPublisher> {
+        Arc::clone(&self.publisher)
+    }
+
     /// §7.0.6 provisioning: ensure the local space row and the creator's
     /// `admin` grant exist, keyed on their deterministic ids.
     async fn provision(&self, creator_id: &str) -> Result<(), MemoryError> {

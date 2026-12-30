@@ -18,7 +18,7 @@ mod provider;
 
 pub use identity::{EmbeddingIdentity, IdentityComponent};
 pub use protocol::{
-    verify_index, verify_vector_dimensions, DerivedIndexState, IdentityMismatch, IndexRecord,
-    IndexVerdict, PopulateStamp, RebuildReason,
+    verify_index, verify_stamp, verify_vector_dimensions, DerivedIndexState, IdentityMismatch,
+    IndexRecord, IndexVerdict, PopulateStamp, RebuildReason,
 };
 pub use provider::{EmbeddingError, EmbeddingProvider, NoEmbeddings};

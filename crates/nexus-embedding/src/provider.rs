@@ -35,6 +35,13 @@ pub trait EmbeddingProvider: Send + Sync {
     /// The identity this provider serves vectors under.
     fn identity(&self) -> &EmbeddingIdentity;
 
+    /// The identity this provider serves vectors under, or `None` when
+    /// unconfigured (as for [`NoEmbeddings`]).
+    fn configured_identity(&self) -> Option<&EmbeddingIdentity> {
+        let id = self.identity();
+        id.is_configured().then_some(id)
+    }
+
     /// Embed `texts` as vectors of the identity's declared `dim`.
     ///
     /// Providers must not return vectors whose length differs from `dim` —
@@ -86,5 +93,11 @@ mod tests {
         let provider: Arc<dyn EmbeddingProvider> = Arc::new(NoEmbeddings);
         let result = provider.embed(&[]).await;
         assert_eq!(result, Err(EmbeddingError::Unavailable));
+    }
+
+    #[test]
+    fn no_embeddings_configured_identity_is_none() {
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(NoEmbeddings);
+        assert!(provider.configured_identity().is_none());
     }
 }
