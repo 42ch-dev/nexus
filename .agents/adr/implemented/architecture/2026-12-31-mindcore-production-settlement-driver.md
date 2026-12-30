@@ -35,7 +35,7 @@ In addition, recall left the Knowledge slot as `KnowledgePin::default()`, `commi
    - When `KnowledgeReadScope` is bound, `recall_snapshot` returns a 32-lowercase-hex `KnowledgePin.snapshot_digest` computed over `(space_id, scope_fingerprint, admitted_entries, caller_grant_revisions)` and refuses supplied cursors with `CursorInvalid`; `settle_recall` re-checks both `page_fact` and the scoped knowledge snapshot digest before writing any vector or returning any entry.
    - Packable entries (excluding any bound carrier entry and spec entries) are converted through `knowledge_record_to_spoke` and ranked deterministically with MindCore `0.6.2`'s CJK+ASCII tokenizer and BM25 formula (`k1 = 1.2`, `b = 0.75`, tie-break `entry_id ASC`).
    - `CoreService::assemble_mind_frame` runs over one short deferred read transaction, packs `m2` and `fact_knowledge` within `budget.saturating_sub(min_reserve)` (recording only admitted overflowed ids in `completeness_flags.truncated`), populates `cognition` when the bound carrier holds records, and reports honest `RetrievalReadiness` bridged from `nexus-embedding` (OSS `NoEmbeddings` yields `vector: ChannelReadiness::Unavailable`).
-   - `CoreService::evict_embedding_identity` and `CoreService::evict_record_vectors` expose production vector-cache eviction over short `BEGIN IMMEDIATE` transactions.
+   - `CoreService::evict_embedding_identity` and `CoreService::evict_record_vectors` expose production vector-cache eviction enforcing live `review` space grants over short `BEGIN IMMEDIATE` transactions.
 
 ## Alternatives considered
 

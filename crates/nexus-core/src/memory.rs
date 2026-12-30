@@ -197,13 +197,6 @@ fn enforce_write_lint(report: &WriteLintReport) -> CoreResult<()> {
     }
 }
 
-/// Pure Write Lint check over a memory write text payload (zero I/O, zero secret echo).
-#[cfg_attr(not(test), allow(dead_code))]
-#[must_use]
-pub fn lint_memory_write_text(text: &str) -> WriteLintReport {
-    lint_memory_write(&json!({ "text": text }), None)
-}
-
 fn not_found(resource: &str, id: &str) -> CoreError {
     CoreError::NotFound {
         resource: format!("{resource} {id}"),
@@ -1957,6 +1950,9 @@ impl CoreService {
         body: &str,
     ) -> CoreResult<bool> {
         self.verify_principal(principal)?;
+        let memory_id = mint_creator_memory_id();
+        let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
+        enforce_write_lint(&lint_memory_write(&content, None))?;
         let memory = self.creator_memory_writer(principal).await?;
         if memory
             .memory_by_slug(principal.creator_id(), slug)
@@ -1965,9 +1961,6 @@ impl CoreService {
         {
             return Ok(false);
         }
-        let memory_id = mint_creator_memory_id();
-        let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
-        enforce_write_lint(&lint_memory_write(&content, None))?;
         memory
             .create_memory_record(
                 &namespaced_record_kind(kind),
@@ -2004,6 +1997,7 @@ impl CoreService {
         expected: Option<&MemoryRevision>,
     ) -> CoreResult<bool> {
         self.verify_principal(principal)?;
+        enforce_write_lint(&lint_memory_write(&json!({ "text": body }), None))?;
         let memory = self.creator_memory_writer(principal).await?;
         let Some(record) = memory.memory_by_slug(principal.creator_id(), slug).await? else {
             return Ok(false);

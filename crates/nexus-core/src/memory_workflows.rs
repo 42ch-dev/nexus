@@ -119,6 +119,19 @@ impl NexusWorkflowBinding {
         self.inner.knowledge_scope.as_ref()
     }
 
+    pub(crate) async fn require_space_grants(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        required: &[&str],
+    ) -> Result<(), SpiError> {
+        self.inner
+            .adapter
+            .require_space_grants(tx, principal, space_id, required)
+            .await
+    }
+
     /// Lend the caller's transaction to the binding for one workflow call.
     ///
     /// The caller keeps ownership: reclaim it with [`Self::take_transaction`]
@@ -176,12 +189,14 @@ impl NexusWorkflowBinding {
 
     /// Read the authorized recall snapshot on the caller's transaction.
     ///
-    /// Nexus keeps no `MindCore` knowledge collection registry, so the Knowledge
-    /// slot is always the empty pin; a supplied cursor is refused.
+    /// When a [`KnowledgeReadScope`] is bound, computes the scoped
+    /// `kb_key_blocks` [`KnowledgePin`] digest over the admitted entries and
+    /// caller grant revisions (refusing supplied cursors with `CursorInvalid`).
+    /// When unbound, returns the empty pin and refuses supplied cursors.
     ///
     /// # Errors
     /// Propagates the adapter's admission/withholding refusal, or refuses a
-    /// knowledge cursor this binding has no collection to continue.
+    /// supplied knowledge cursor.
     pub async fn recall_snapshot(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -1033,7 +1048,7 @@ impl NexusWorkflowBinding {
             Vec::new()
         };
         let record = read_carrier(tx, holder.id.as_str()).await?;
-        let (record, _) = bind_carrier(record, holder.id.as_str())?;
+        let (record, _) = bind_carrier(Some(record), holder.id.as_str())?;
         let carrier = knowledge_record_to_spoke(&record);
         Ok(DeliberateSnapshot {
             records,
@@ -1103,7 +1118,7 @@ impl NexusWorkflowBinding {
             .await?;
         let carrier_id = holder.id.as_str();
         let stored = read_carrier(tx, carrier_id).await?;
-        let (stored, world_id) = bind_carrier(stored, carrier_id)?;
+        let (stored, world_id) = bind_carrier(Some(stored), carrier_id)?;
         let prior_shape = append_prior_shape(stored.modules.as_ref());
         let carrier = knowledge_record_to_spoke(&stored);
         let updated = append_cognition_record(&carrier, record.clone()).map_err(|error| {
@@ -1150,6 +1165,7 @@ impl NexusWorkflowBinding {
     /// # Errors
     /// Propagates admission, withholding, lint, evidence, citation, conflict,
     /// and storage refusals without mutating any row.
+    // Single audited transaction leg combining lint, live evidence, grant, and carrier CAS checks.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub async fn append_cognition_checked(
         &self,
@@ -1250,7 +1266,7 @@ impl NexusWorkflowBinding {
 
         let carrier_id = holder.id.as_str();
         let stored = read_carrier(tx, carrier_id).await?;
-        let (stored, world_id) = bind_carrier(stored, carrier_id)?;
+        let (stored, world_id) = bind_carrier(Some(stored), carrier_id)?;
         let prior_shape = append_prior_shape(stored.modules.as_ref());
         let carrier = knowledge_record_to_spoke(&stored);
         let updated = append_cognition_record(&carrier, record.clone()).map_err(|error| {
@@ -1293,6 +1309,7 @@ impl NexusWorkflowBinding {
     /// scoped `kb_key_blocks` `fact_knowledge`, optional carrier `cognition`,
     /// deterministic CJK+ASCII BM25 ranking, and honest OSS
     /// `RetrievalReadiness` (`vector: Unavailable`).
+    // Single read-transaction frame assembly keeps memory, scoped KB, carrier, and budget accounting atomic.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) async fn read_mind_frame_in_tx(
         &self,
@@ -1386,7 +1403,9 @@ impl NexusWorkflowBinding {
         }
 
         let cognition = if let Some(carrier_id) = carrier_entry_id {
-            let stored = read_carrier(tx, carrier_id).await?;
+            let stored = get_scoped_knowledge_entry_in_tx(tx, carrier_id, scope)
+                .await
+                .map_err(|error| internal(format!("scoped carrier lookup failed: {error}")))?;
             let (stored, _) = bind_carrier(stored, carrier_id)?;
             let revision = stored.revision.unwrap_or(0);
             let carrier = knowledge_record_to_spoke(&stored);
@@ -1746,6 +1765,7 @@ fn knowledge_searchable_text(record: &KnowledgeEntryRecord) -> String {
 /// Deterministically rank admitted knowledge entries using `MindCore` 0.6.2's
 /// CJK+ASCII tokenizer and BM25 formula (`k1 = 1.2`, `b = 0.75`), breaking ties
 /// by `entry_id ASC`. Empty queries sort strictly by `entry_id ASC`.
+// BM25 converts bounded KB document counts and token lengths to f64 well within 53-bit precision.
 #[allow(clippy::cast_precision_loss)]
 fn rank_knowledge_records_lexically(
     mut entries: Vec<(KnowledgeEntryRecord, SpokeKnowledgeEntry)>,
@@ -2071,12 +2091,19 @@ fn validate_carrier_holder(holder: &CognitionReference) -> Result<(), SpiError> 
     )))
 }
 
-/// Require the carrier row to be live, world-owned and keyed by `holder_id`,
-/// returning its world id for the world-scoped CAS predicate.
+/// Require the carrier row to be present, live, world-owned and keyed by
+/// `holder_id`, returning its world id for the world-scoped CAS predicate.
 fn bind_carrier(
-    record: KnowledgeEntryRecord,
+    record: Option<KnowledgeEntryRecord>,
     holder_id: &str,
 ) -> Result<(KnowledgeEntryRecord, String), SpiError> {
+    let Some(record) = record else {
+        return Err(SpiError::Settlement(SpokeReject {
+            code: SpokeRejectCode::KnowledgeEntryNotFound,
+            message: format!("no carrier knowledge entry {holder_id}"),
+            details: None,
+        }));
+    };
     if record.entry_id != holder_id {
         return Err(internal(format!(
             "carrier {} does not match holder {holder_id}",

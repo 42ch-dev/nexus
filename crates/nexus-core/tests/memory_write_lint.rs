@@ -246,6 +246,23 @@ async fn capture_character_pending_review_rejects_bad_content_without_writing() 
         .expect_err("placeholder must be rejected");
     assert_lint_rejected(err, "placeholder_content", None);
 
+    // Multi-byte UTF-8 stays within the wire schema's 65,536-char maxLength while exceeding 65,536 bytes.
+    let oversized_utf8 = "中".repeat(21_846);
+    assert!(oversized_utf8.len() > 65_536);
+    let err = core
+        .capture_character_pending_review(
+            &principal,
+            env.character_id.clone(),
+            character_capture("cp_big", &env.binding_id, &oversized_utf8),
+        )
+        .await
+        .expect_err("oversized digest must be rejected");
+    // validate_capture_input or lint_memory_write rejects >64KiB
+    match err {
+        CoreError::ActorInput(_) => {}
+        other => panic!("expected ActorInput for oversized digest, got: {other:?}"),
+    }
+
     assert_eq!(
         count_table(&pool, "memory_candidates").await,
         candidates_before,
@@ -259,47 +276,48 @@ async fn create_and_update_creator_memory_reject_bad_content_without_mutation() 
     let (core, principal) = open_core(&env).await;
     let pool = core.pool().clone();
     let records_before = count_table(&pool, "memory_records").await;
+    let subjects_before = count_table(&pool, "memory_subjects").await;
 
-    // Create rejects all invalid shapes with zero rows written.
-    let err = core
-        .create_creator_memory(
-            &principal,
+    let secret_body = format!("api_key={SECRET_TOKEN}");
+    let oversized_body = "x".repeat(OVERSIZED_LEN);
+    let invalid_cases = [
+        (
             "lint-secret",
-            "custom",
-            &format!("api_key={SECRET_TOKEN}"),
-        )
+            secret_body.as_str(),
+            "secret_leak",
+            Some(SECRET_TOKEN),
+        ),
+        ("lint-ctrl", CONTROL_CHAR_TEXT, "illegal_control_char", None),
+        ("lint-blank", "   ", "blank_content", None),
+        ("lint-todo", "TBD.", "placeholder_content", None),
+        ("lint-big", oversized_body.as_str(), "text_too_long", None),
+    ];
+
+    // Create rejects all invalid shapes with zero rows written and no subject ensured.
+    for (slug, body, rule, secret) in invalid_cases {
+        let err = core
+            .create_creator_memory(&principal, slug, "custom", body)
+            .await
+            .expect_err("invalid create body must be rejected");
+        assert_lint_rejected(err, rule, secret);
+    }
+
+    // Update also rejects bad content before ensuring a subject row.
+    let err = core
+        .update_creator_memory(&principal, "missing-note", &secret_body, None)
         .await
-        .expect_err("secret must be rejected");
+        .expect_err("secret update must be rejected before subject ensure");
     assert_lint_rejected(err, "secret_leak", Some(SECRET_TOKEN));
-
-    let err = core
-        .create_creator_memory(&principal, "lint-ctrl", "custom", CONTROL_CHAR_TEXT)
-        .await
-        .expect_err("control char must be rejected");
-    assert_lint_rejected(err, "illegal_control_char", None);
-
-    let err = core
-        .create_creator_memory(&principal, "lint-blank", "custom", "   ")
-        .await
-        .expect_err("blank content must be rejected");
-    assert_lint_rejected(err, "blank_content", None);
-
-    let err = core
-        .create_creator_memory(&principal, "lint-todo", "custom", "TBD.")
-        .await
-        .expect_err("placeholder must be rejected");
-    assert_lint_rejected(err, "placeholder_content", None);
-
-    let err = core
-        .create_creator_memory(&principal, "lint-big", "custom", &"x".repeat(OVERSIZED_LEN))
-        .await
-        .expect_err("oversized body must be rejected");
-    assert_lint_rejected(err, "text_too_long", None);
 
     assert_eq!(
         count_table(&pool, "memory_records").await,
         records_before,
         "rejected creates must write zero rows"
+    );
+    assert_eq!(
+        count_table(&pool, "memory_subjects").await,
+        subjects_before,
+        "rejected creates and updates must not ensure memory subjects"
     );
 
     // Seed one valid record, then assert update rejects bad content and leaves row unchanged.
@@ -314,40 +332,13 @@ async fn create_and_update_creator_memory_reject_bad_content_without_mutation() 
         .expect("created record");
     let original_json = serde_json::to_value(&original).unwrap();
 
-    let err = core
-        .update_creator_memory(
-            &principal,
-            "clean-note",
-            &format!("leaked {SECRET_TOKEN}"),
-            None,
-        )
-        .await
-        .expect_err("secret update must be rejected");
-    assert_lint_rejected(err, "secret_leak", Some(SECRET_TOKEN));
-
-    let err = core
-        .update_creator_memory(&principal, "clean-note", CONTROL_CHAR_TEXT, None)
-        .await
-        .expect_err("control char update must be rejected");
-    assert_lint_rejected(err, "illegal_control_char", None);
-
-    let err = core
-        .update_creator_memory(&principal, "clean-note", "", None)
-        .await
-        .expect_err("blank update must be rejected");
-    assert_lint_rejected(err, "blank_content", None);
-
-    let err = core
-        .update_creator_memory(&principal, "clean-note", "TODO", None)
-        .await
-        .expect_err("placeholder update must be rejected");
-    assert_lint_rejected(err, "placeholder_content", None);
-
-    let err = core
-        .update_creator_memory(&principal, "clean-note", &"y".repeat(OVERSIZED_LEN), None)
-        .await
-        .expect_err("oversized update must be rejected");
-    assert_lint_rejected(err, "text_too_long", None);
+    for (_, body, rule, secret) in invalid_cases {
+        let err = core
+            .update_creator_memory(&principal, "clean-note", body, None)
+            .await
+            .expect_err("invalid update body must be rejected");
+        assert_lint_rejected(err, rule, secret);
+    }
 
     let after = core
         .get_creator_memory(&principal, "clean-note")

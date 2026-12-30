@@ -620,14 +620,18 @@ impl CoreService {
     }
 
     /// Evict every cached vector row stored under a configured
-    /// `nexus-embedding` identity inside a short `BEGIN IMMEDIATE` transaction.
+    /// `nexus-embedding` identity inside a short `BEGIN IMMEDIATE` transaction,
+    /// enforcing a live `review` grant on `space_id`.
     ///
     /// # Errors
-    /// Returns [`CoreError::Forbidden`] on read-only access or empty principal,
-    /// [`CoreError::ActorInput`] on unconfigured identity, or mapped storage error.
+    /// Returns [`CoreError::Forbidden`] on read-only access,
+    /// [`CoreError::ForbiddenReason`] on empty principal or missing `review`
+    /// grant, [`CoreError::ActorInput`] on unconfigured identity, or mapped
+    /// storage error.
     pub async fn evict_embedding_identity(
         &self,
         principal: &Principal,
+        space_id: &str,
         identity: &NexusEmbeddingIdentity,
     ) -> CoreResult<u64> {
         self.ensure_open()?;
@@ -647,6 +651,10 @@ impl CoreService {
         let mut tx = nexus_local_db::begin_immediate(&self.inner.pool)
             .await
             .map_err(crate::error::local_db_err)?;
+        binding
+            .require_space_grants(&mut tx, principal, space_id, &["review"])
+            .await
+            .map_err(map_spi_error)?;
         let deleted = binding
             .retire_nexus_embedding_identity(&mut tx, identity)
             .await
@@ -656,14 +664,18 @@ impl CoreService {
     }
 
     /// Evict every cached vector row stored for `record_id` across all
-    /// embedding identities inside a short `BEGIN IMMEDIATE` transaction.
+    /// embedding identities inside a short `BEGIN IMMEDIATE` transaction,
+    /// enforcing a live `review` grant on `space_id`.
     ///
     /// # Errors
-    /// Returns [`CoreError::Forbidden`] on read-only access or empty principal,
-    /// [`CoreError::ActorInput`] on empty `record_id`, or mapped storage error.
+    /// Returns [`CoreError::Forbidden`] on read-only access,
+    /// [`CoreError::ForbiddenReason`] on empty principal or missing `review`
+    /// grant, [`CoreError::ActorInput`] on empty `record_id`, or mapped
+    /// storage error.
     pub async fn evict_record_vectors(
         &self,
         principal: &Principal,
+        space_id: &str,
         record_id: &str,
     ) -> CoreResult<u64> {
         self.ensure_open()?;
@@ -683,6 +695,10 @@ impl CoreService {
         let mut tx = nexus_local_db::begin_immediate(&self.inner.pool)
             .await
             .map_err(crate::error::local_db_err)?;
+        binding
+            .require_space_grants(&mut tx, principal, space_id, &["review"])
+            .await
+            .map_err(map_spi_error)?;
         let deleted = binding
             .purge_record_vectors(&mut tx, record_id)
             .await

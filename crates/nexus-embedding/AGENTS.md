@@ -16,9 +16,10 @@ identity tuple, and the fail-closed derived-index protocol. Normative spec:
 - **Zero heavyweight deps.** Runtime dependencies are exactly the
   workspace-pinned `async-trait` + `thiserror`. No `serde` this iteration
   (plain Rust types; additive when a storage/wire consumer lands).
-- **No runtime consumer this iteration.** CLI, daemon, and MCA paths must not
-  call `embed()`. Index storage lands with the first platform-era consumer
-  (DF-78 / Creator Memory).
+- **Readiness/eviction bridge only in OSS.** `nexus-creator-memory` bridges
+  readiness reporting and vector-cache eviction against this contract, while
+  OSS CLI, daemon, and MCA paths execute zero `embed()` calls (`NoEmbeddings`
+  only).
 
 ## Dependencies
 

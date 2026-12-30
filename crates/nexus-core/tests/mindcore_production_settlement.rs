@@ -1,6 +1,7 @@
 //! CP2 acceptance tests for the production `MindCore` settlement driver:
 //! per-leg short transactions, controlled `cognition_append`, scoped
 //! `kb_key_blocks` recall / `MindFrame.fact_knowledge`, and vector eviction.
+// End-to-end CP2 settlement scenarios exercise multi-step lifecycles in one test body.
 #![allow(clippy::too_many_lines)]
 
 use std::num::NonZeroUsize;
@@ -10,14 +11,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use nexus_core::{CognitionAppendRequest, CoreError, CoreService, MindFrameAssemblyInput};
+use nexus_core::{
+    CognitionAppendRequest, CoreAccess, CoreError, CoreOpenOptions, CoreService,
+    MindFrameAssemblyInput,
+};
 use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_creator_memory::workflows::{
     carrier_records, vectors, AbsorbCandidateOutcome, ChannelReadiness, CitedRecord,
-    CognitionReference, Embedder, EmbeddingIdentity, FrameItem, HostServices, KnowledgeReadPlan,
-    MemoryCaptureRequest, MemoryRecallRequest, MindCapabilities, NexusEmbeddingIdentity,
-    PolicyDecision, PolicyHook, Principal, Reasoner, RetrievalReadiness, SettlementDraft, SpiError,
-    StructuredReasonRequest, WorkflowBinding, WRITE_LINT_FAILED,
+    CognitionReference, Embedder, EmbeddingIdentity, EmbeddingProvider, FrameItem, HostServices,
+    KnowledgeReadPlan, MemoryCaptureRequest, MemoryRecallRequest, MindCapabilities,
+    NexusEmbeddingIdentity, NexusNoEmbeddings, PolicyDecision, PolicyHook, Principal, Reasoner,
+    RetrievalReadiness, SettlementDraft, SpiError, StructuredReasonRequest, WorkflowBinding,
+    WRITE_LINT_FAILED,
 };
 use nexus_knowledge::world_kb::knowledge_entry::KnowledgeOwnerRef;
 use nexus_knowledge::world_kb::store::KnowledgeReadScope;
@@ -38,6 +43,7 @@ const LIMITED: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OTHER_CREATOR: &str = "ctr_cccccccccccccccccccccccccccccccc";
 const SUBJECT: &str = "sbj_mindcore_prod_settlement";
 const WORLD: &str = "wld_mindcore_prod";
+const WORLD_FOREIGN: &str = "wld_mindcore_foreign";
 const CARRIER: &str = "kb_prod_carrier";
 const HOLDER_SELF: &str = "hld_prod_self";
 const HOLDER_OTHER: &str = "hld_prod_other";
@@ -56,6 +62,10 @@ fn admin() -> Principal {
 
 fn limited() -> Principal {
     dto(json!({ "principal_id": LIMITED, "extensions": {} }))
+}
+
+fn stranger() -> Principal {
+    dto(json!({ "principal_id": OTHER_CREATOR, "extensions": {} }))
 }
 
 fn carrier_ref(id: &str) -> CognitionReference {
@@ -86,6 +96,7 @@ fn nexus_identity(version: &str) -> NexusEmbeddingIdentity {
 
 struct Env {
     _tmp: TempDir,
+    user_home: PathBuf,
     db_path: PathBuf,
     _guard: GuardedPool,
     pool: SqlitePool,
@@ -157,6 +168,7 @@ async fn setup() -> Env {
     seed_grant(&pool, LIMITED, &["recall", "knowledge_read"]).await;
     Env {
         _tmp: tmp,
+        user_home,
         db_path,
         _guard: guard,
         pool,
@@ -1030,7 +1042,7 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
                 subject_id: None,
                 memory_request: None,
                 query: String::new(),
-                knowledge_scope: scope,
+                knowledge_scope: scope.clone(),
                 carrier_entry_id: Some(CARRIER.to_owned()),
                 budget: 16_384,
                 min_reserve: 512,
@@ -1047,6 +1059,151 @@ async fn scoped_kb_recall_and_mind_frame_rank_cjk_ascii_honestly() {
         })
         .collect();
     assert_eq!(empty_ids, vec!["kb_a_unrelated", "kb_b_match"]);
+
+    // 5. Tight budget packs kb_b_match only, truncates kb_a_unrelated, never leaks
+    // private or carrier ids into truncated, and reports honest RetrievalReadiness.
+    let first_item_bytes = serde_json::to_string(&frame.fact_knowledge[0])
+        .expect("serialize first knowledge frame item")
+        .len();
+    let min_reserve = 64;
+    let tight_budget = min_reserve + first_item_bytes;
+    let tight_frame = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: None,
+                memory_request: None,
+                query: "北门 north gate".to_owned(),
+                knowledge_scope: scope,
+                carrier_entry_id: Some(CARRIER.to_owned()),
+                budget: tight_budget,
+                min_reserve,
+            },
+        )
+        .await
+        .expect("tight-budget assemble_mind_frame");
+    let tight_ids: Vec<&str> = tight_frame
+        .fact_knowledge
+        .iter()
+        .filter_map(|item| match item {
+            FrameItem::Knowledge { entry_id, .. } => Some(entry_id.as_str()),
+            FrameItem::Memory { .. } => None,
+        })
+        .collect();
+    assert_eq!(tight_ids, vec!["kb_b_match"]);
+    assert_eq!(tight_frame.fact_knowledge.len(), 1);
+    assert_eq!(
+        tight_frame.completeness_flags.truncated,
+        vec!["kb_a_unrelated"]
+    );
+    let tight_readiness = tight_frame
+        .completeness_flags
+        .retrieval_readiness
+        .as_ref()
+        .expect("retrieval_readiness present");
+    assert_eq!(tight_readiness.truncated, 1);
+    assert_eq!(tight_readiness.vector, ChannelReadiness::Unavailable);
+    assert_eq!(tight_readiness.lexical, ChannelReadiness::Served);
+}
+
+#[tokio::test]
+async fn assemble_mind_frame_fails_closed_on_out_of_scope_carrier() {
+    let env = setup().await;
+    seed_world_and_carrier(&env.pool).await;
+    world_with(
+        &env.pool,
+        WorldSeed::new(WORLD_FOREIGN, CREATOR, "Foreign World", "mindcore-foreign"),
+    )
+    .await;
+
+    let modules = json!({
+        "cognition": {
+            "records": [{ "record_id": "cog_secret_leak", "kind": "belief" }],
+            "world_facts": [],
+            "extensions": {}
+        }
+    });
+    let modules_json = serde_json::to_string(&modules).expect("modules json");
+
+    // 1. Carrier in a second world outside scope.containers().
+    sqlx::query(
+        "INSERT INTO kb_key_blocks \
+         (key_block_id, owner_kind, world_id, block_type, canonical_name, status, revision, \
+          body_json, created_at, modules_json, extensions_nexus_json) \
+         VALUES ('kb_foreign_carrier', 'world', ?, 'item', 'Foreign Carrier', 'confirmed', 1, \
+                 '{\"summary\":\"foreign carrier\"}', datetime('now'), ?, '{}')",
+    )
+    .bind(WORLD_FOREIGN)
+    .bind(&modules_json)
+    .execute(&env.pool)
+    .await
+    .expect("seed foreign carrier");
+
+    // 2. Owner-private carrier owned by HOLDER_OTHER inside WORLD.
+    sqlx::query(
+        "INSERT INTO kb_key_blocks \
+         (key_block_id, owner_kind, world_id, holder_entry_id, disclosure, block_type, \
+          canonical_name, status, revision, body_json, created_at, modules_json, \
+          extensions_nexus_json) \
+         VALUES ('kb_private_other_carrier', 'world', ?, ?, 'owner-private', 'item', \
+                 'Private Other Carrier', 'confirmed', 1, \
+                 '{\"summary\":\"private other carrier\"}', datetime('now'), ?, '{}')",
+    )
+    .bind(WORLD)
+    .bind(HOLDER_OTHER)
+    .bind(&modules_json)
+    .execute(&env.pool)
+    .await
+    .expect("seed owner-private carrier");
+
+    let scope = KnowledgeReadScope::actor_view(HOLDER_SELF, vec![KnowledgeOwnerRef::world(WORLD)])
+        .expect("scope");
+
+    let foreign_err = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: None,
+                memory_request: None,
+                query: String::new(),
+                knowledge_scope: scope.clone(),
+                carrier_entry_id: Some("kb_foreign_carrier".to_owned()),
+                budget: 8192,
+                min_reserve: 256,
+            },
+        )
+        .await
+        .expect_err("foreign-world carrier must fail closed");
+    assert!(
+        matches!(foreign_err, CoreError::NotFound { .. }),
+        "expected CoreError::NotFound for foreign-world carrier, got {foreign_err:?}"
+    );
+
+    let private_err = env
+        .core
+        .assemble_mind_frame(
+            &env.admin,
+            MindFrameAssemblyInput {
+                space_id: LOCAL_SPACE_ID.to_owned(),
+                subject_id: None,
+                memory_request: None,
+                query: String::new(),
+                knowledge_scope: scope,
+                carrier_entry_id: Some("kb_private_other_carrier".to_owned()),
+                budget: 8192,
+                min_reserve: 256,
+            },
+        )
+        .await
+        .expect_err("other-holder owner-private carrier must fail closed");
+    assert!(
+        matches!(private_err, CoreError::NotFound { .. }),
+        "expected CoreError::NotFound for other-holder owner-private carrier, got {private_err:?}"
+    );
 }
 
 #[tokio::test]
@@ -1085,9 +1242,111 @@ async fn production_vector_eviction_methods_work_without_test_hooks() {
     let _ = vectors::upsert_record_vector(&mut *tx, "mem_evict_2", &h2, 1, &[0.2, 0.8]).await;
     tx.commit().await.expect("commit seeded vectors");
 
+    let count_all_vectors = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_embedding_vectors")
+            .fetch_one(&env.pool)
+            .await
+            .expect("count all vectors")
+    };
+    assert_eq!(count_all_vectors().await, 4);
+
+    // 1. Read-only principal (recall + knowledge_read, no review grant) -> ForbiddenReason.
+    let err = env
+        .core
+        .evict_embedding_identity(&limited(), LOCAL_SPACE_ID, &id_v1)
+        .await
+        .expect_err("limited principal cannot evict identity");
+    assert!(
+        matches!(err, CoreError::ForbiddenReason { .. }),
+        "expected ForbiddenReason for limited principal identity eviction, got {err:?}"
+    );
+    let err = env
+        .core
+        .evict_record_vectors(&limited(), LOCAL_SPACE_ID, "mem_evict_1")
+        .await
+        .expect_err("limited principal cannot evict record vectors");
+    assert!(
+        matches!(err, CoreError::ForbiddenReason { .. }),
+        "expected ForbiddenReason for limited principal record eviction, got {err:?}"
+    );
+    assert_eq!(count_all_vectors().await, 4);
+
+    // 2. Ungranted stranger (OTHER_CREATOR) -> ForbiddenReason.
+    let err = env
+        .core
+        .evict_embedding_identity(&stranger(), LOCAL_SPACE_ID, &id_v1)
+        .await
+        .expect_err("stranger cannot evict identity");
+    assert!(
+        matches!(err, CoreError::ForbiddenReason { .. }),
+        "expected ForbiddenReason for stranger identity eviction, got {err:?}"
+    );
+    let err = env
+        .core
+        .evict_record_vectors(&stranger(), LOCAL_SPACE_ID, "mem_evict_1")
+        .await
+        .expect_err("stranger cannot evict record vectors");
+    assert!(
+        matches!(err, CoreError::ForbiddenReason { .. }),
+        "expected ForbiddenReason for stranger record eviction, got {err:?}"
+    );
+    assert_eq!(count_all_vectors().await, 4);
+
+    // 3. CoreAccess::ReadOnly core handle -> Forbidden.
+    let ro_core = CoreService::open(CoreOpenOptions {
+        user_home: env.user_home.clone(),
+        access: CoreAccess::ReadOnly,
+    })
+    .await
+    .expect("open read-only core");
+    let err = ro_core
+        .evict_embedding_identity(&env.admin, LOCAL_SPACE_ID, &id_v1)
+        .await
+        .expect_err("read-only core cannot evict identity");
+    assert!(
+        matches!(err, CoreError::Forbidden { .. }),
+        "expected Forbidden for read-only core identity eviction, got {err:?}"
+    );
+    let err = ro_core
+        .evict_record_vectors(&env.admin, LOCAL_SPACE_ID, "mem_evict_1")
+        .await
+        .expect_err("read-only core cannot evict record vectors");
+    assert!(
+        matches!(err, CoreError::Forbidden { .. }),
+        "expected Forbidden for read-only core record eviction, got {err:?}"
+    );
+    ro_core.close().await.expect("close read-only core");
+    assert_eq!(count_all_vectors().await, 4);
+
+    // 4. Unconfigured NexusEmbeddingIdentity -> ActorInput.
+    let unconfigured = EmbeddingProvider::identity(&NexusNoEmbeddings);
+    let err = env
+        .core
+        .evict_embedding_identity(&env.admin, LOCAL_SPACE_ID, unconfigured)
+        .await
+        .expect_err("unconfigured identity must be rejected");
+    assert!(
+        matches!(err, CoreError::ActorInput(_)),
+        "expected ActorInput for unconfigured identity, got {err:?}"
+    );
+    assert_eq!(count_all_vectors().await, 4);
+
+    // 5. Blank/whitespace record_id -> ActorInput.
+    let err = env
+        .core
+        .evict_record_vectors(&env.admin, LOCAL_SPACE_ID, "   ")
+        .await
+        .expect_err("blank record_id must be rejected");
+    assert!(
+        matches!(err, CoreError::ActorInput(_)),
+        "expected ActorInput for blank record_id, got {err:?}"
+    );
+    assert_eq!(count_all_vectors().await, 4);
+
+    // Positive evictions with review grant succeed cleanly.
     let evicted_id = env
         .core
-        .evict_embedding_identity(&env.admin, &id_v1)
+        .evict_embedding_identity(&env.admin, LOCAL_SPACE_ID, &id_v1)
         .await
         .expect("evict_embedding_identity");
     assert_eq!(evicted_id, 2);
@@ -1102,7 +1361,7 @@ async fn production_vector_eviction_methods_work_without_test_hooks() {
 
     let evicted_rec = env
         .core
-        .evict_record_vectors(&env.admin, "mem_evict_1")
+        .evict_record_vectors(&env.admin, LOCAL_SPACE_ID, "mem_evict_1")
         .await
         .expect("evict_record_vectors");
     assert_eq!(evicted_rec, 1);
