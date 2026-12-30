@@ -27,11 +27,19 @@ export interface TimelineEvent {
   /**
    * Type of timeline event
    */
-  event_type: "story_advance" | "state_update" | "fork_marker" | "official_progression" | "publish_marker";
+  event_type:
+    /**
+     * Timeline event type (data-model-v1.md §5.6)
+     */
+    "story_advance" | "state_update" | "fork_marker" | "official_progression" | "publish_marker";
   /**
    * Event status
    */
-  status: "canon" | "provisional" | "rejected";
+  status:
+    /**
+     * Timeline event status (data-model-v1.md §5.6)
+     */
+    "canon" | "provisional" | "rejected";
   /**
    * Sequence number within the branch
    */

@@ -25,6 +25,9 @@ export type NexusWorldKbRelationshipKind =
  * Success response for POST /v1/daemon/worlds/{world_id}/kb/patch-relationship (V1.74). Returns the committed relationship projection (absent on remove), the new per-row version, and validation diagnostics.
  */
 export interface WorldKbPatchRelationshipResponse {
+  /**
+   * Canonical projection of the row after the patch. Null/absent for remove.
+   */
   relationship?: NexusWorldKbRelationshipProjection;
   /**
    * New per-row version after the patch was persisted.
@@ -36,7 +39,7 @@ export interface WorldKbPatchRelationshipResponse {
   };
 }
 /**
- * Canonical projection of the row after the patch. Null/absent for remove.
+ * Canonical wire projection of a World KB relationship row (V1.74; V1.76 adds needs_review + source). One stored row may yield two projections when symmetric=true: the stored direction and a derived symmetric_reverse direction.
  */
 export interface NexusWorldKbRelationshipProjection {
   /**

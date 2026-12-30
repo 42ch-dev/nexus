@@ -37,9 +37,6 @@ export interface StrategyAppliedStatus {
 }
 /**
  * One immutable apply row, also returned by POST /v1/daemon/strategies/{strategy_id}/apply. There is no update or delete path: a rollback is a new row that supersedes this one.
- *
- * This interface was referenced by `StrategyAppliedStatus`'s JSON-Schema
- * via the `definition` "AppliedStrategy".
  */
 export interface AppliedStrategy {
   /**
@@ -65,9 +62,6 @@ export interface AppliedStrategy {
 }
 /**
  * The strategy's newest approval, reduced to the keys a client needs to compare it with the current apply.
- *
- * This interface was referenced by `StrategyAppliedStatus`'s JSON-Schema
- * via the `definition` "NewestApproval".
  */
 export interface NewestApproval {
   /**
@@ -655,9 +649,6 @@ export interface WorkflowResolvedPin {
 }
 /**
  * The typed `ApplyLoadRefusal` a status read reports instead of a document when the current apply's frozen bytes no longer replay. It is the same refusal the schedule intake and P6 condition 5's recovery path name, so a client renders the reason the run would report.
- *
- * This interface was referenced by `StrategyAppliedStatus`'s JSON-Schema
- * via the `definition` "AppliedDocumentRefusal".
  */
 export interface AppliedDocumentRefusal {
   /**

@@ -35,11 +35,19 @@ export interface ForkBranch {
   /**
    * ForkBranch status
    */
-  status: "active" | "archived";
+  status:
+    /**
+     * Fork branch status (data-model-v1.md §5.7)
+     */
+    "active" | "archived";
   /**
    * ForkBranch verification status
    */
-  verification_status: "unverified" | "requested" | "verified" | "rejected";
+  verification_status:
+    /**
+     * Fork branch verification status (data-model-v1.md §5.7)
+     */
+    "unverified" | "requested" | "verified" | "rejected";
   /**
    * Creator who initiated the fork
    */

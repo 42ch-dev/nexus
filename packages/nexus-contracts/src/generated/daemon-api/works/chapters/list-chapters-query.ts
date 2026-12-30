@@ -5,7 +5,7 @@
  */
 
 /**
- * Filter chapters by status.
+ * Lifecycle status of a work chapter (V1.65 P0).
  */
 export type NexusChapterStatus = "not_started" | "outlined" | "draft" | "finalized" | "published";
 
@@ -13,6 +13,9 @@ export type NexusChapterStatus = "not_started" | "outlined" | "draft" | "finaliz
  * Query parameters for GET /v1/daemon/works/{work_id}/chapters (V1.65 P0). Cursor-based pagination with optional status filter.
  */
 export interface ListChaptersQuery {
+  /**
+   * Filter chapters by status.
+   */
   status?: NexusChapterStatus;
   /**
    * Page size. Default set by handler.

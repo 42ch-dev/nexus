@@ -8,6 +8,9 @@
  * Response for GET /v1/daemon/orchestration/schedules/{schedule_id}.
  */
 export interface InspectScheduleResponse {
+  /**
+   * The full schedule summary.
+   */
   schedule: NexusScheduleSummary;
   /**
    * Schedule IDs this schedule depends on.
@@ -19,7 +22,7 @@ export interface InspectScheduleResponse {
   concurrency_kind: string;
 }
 /**
- * The full schedule summary.
+ * Summary row for a schedule in list/inspect responses.
  */
 export interface NexusScheduleSummary {
   /**
@@ -46,6 +49,9 @@ export interface NexusScheduleSummary {
    * The owned run session ID, when the schedule has been admitted (A3).
    */
   current_session_id?: string;
+  /**
+   * Shared recovery/legal-action projection (A2/A7).
+   */
   execution?: NexusExecutionProjection;
   /**
    * Human-readable label.
@@ -65,7 +71,7 @@ export interface NexusScheduleSummary {
   updated_at: string;
 }
 /**
- * Shared recovery/legal-action projection (A2/A7).
+ * Shared durable execution projection (A2/A7): recovery class, current human wait, stable reason code and the legal operator actions. Present for schedules without a run (version/revision null, class from policy).
  */
 export interface NexusExecutionProjection {
   /**

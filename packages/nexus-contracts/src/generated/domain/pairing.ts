@@ -27,17 +27,25 @@ export interface Pairing {
   /**
    * How the pairing was established
    */
-  pairing_source: "auto_cli" | "manual_web" | "platform_auto";
+  pairing_source:
+    /**
+     * How pairing was established (data-model-v1.md §5.2A)
+     */
+    "auto_cli" | "manual_web" | "platform_auto";
   /**
    * Pairing status
    */
-  status: "active" | "revoked";
+  status:
+    /**
+     * Pairing status (data-model-v1.md §5.2A)
+     */
+    "active" | "revoked";
   /**
    * ISO 8601 / RFC 3339 UTC datetime string
    */
   created_at: string;
   /**
-   * ISO 8601 / RFC 3339 UTC datetime string
+   * Revocation timestamp (null if active)
    */
   revoked_at?: string;
 }

@@ -15,9 +15,6 @@ export interface StrategyApprovals {
 }
 /**
  * One approval row, reduced to the keys a client needs to list it and to aim an apply at it.
- *
- * This interface was referenced by `StrategyApprovals`'s JSON-Schema
- * via the `definition` "StrategyApproval".
  */
 export interface StrategyApproval {
   /**

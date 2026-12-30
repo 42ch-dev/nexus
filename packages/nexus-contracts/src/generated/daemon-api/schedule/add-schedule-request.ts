@@ -5,7 +5,7 @@
  */
 
 /**
- * Concurrency mode for this schedule.
+ * Concurrency mode for schedule creation. Serial runs alone; ParallelWith groups schedules; ParallelAny allows any concurrency.
  */
 export type NexusScheduleConcurrencyRequest = "serial" | "parallel_with" | "parallel_any";
 
@@ -33,6 +33,9 @@ export interface AddScheduleRequest {
    * Schedule IDs this schedule depends on (must complete before this starts).
    */
   depends_on?: string[];
+  /**
+   * Concurrency mode for this schedule.
+   */
   concurrency?: NexusScheduleConcurrencyRequest;
   /**
    * Unix timestamp string for deferred execution.

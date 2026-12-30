@@ -16,10 +16,13 @@ export interface WorldKbPatchEntityRequest {
    * Per-row version observed by the client on the last canonical read (kb_key_blocks.revision, NULL normalized to 0).
    */
   expected_version: number;
+  /**
+   * Fields to update. At least one property must be provided.
+   */
   patch: NexusWorldKbEntityPatch;
 }
 /**
- * Fields to update. At least one property must be provided.
+ * Field set for world_kb.patch_entity (V1.73). `title` maps to kb_key_blocks.canonical_name; `body` to body_json; `block_type` re-classifies the entity (entity-scope-model §5.1.1); `modules` merges per-entry functional-dialect modules into kb_key_blocks.modules_json (V1.165 P2, AR-4/PD-12: first-level key upsert; omit or {} preserves existing keys; unknown keys round-trip verbatim). `audience` patches the native holder governance under the same revision as content. At least one property must be provided.
  */
 export interface NexusWorldKbEntityPatch {
   /**
@@ -40,6 +43,9 @@ export interface NexusWorldKbEntityPatch {
    * Re-classify the entity. Must be a valid BlockType (entity-scope-model §5.1.1).
    */
   block_type?:
+    /**
+     * KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
+     */
     | "character"
     | "ability"
     | "scene"

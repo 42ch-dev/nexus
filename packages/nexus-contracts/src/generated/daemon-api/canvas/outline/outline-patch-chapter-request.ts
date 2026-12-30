@@ -20,6 +20,9 @@ export interface OutlinePatchChapterRequest {
    * Revision observed by the client on the last canonical read.
    */
   base_revision: number;
+  /**
+   * Fields to update on the chapter. At least one property must be provided.
+   */
   set: NexusOutlinePatchChapterSet;
   /**
    * Must be true when mutating the structure (slug, word counts, volume, status) of a finalized chapter. Prose and title edits of a finalized chapter do not require it.
@@ -27,7 +30,7 @@ export interface OutlinePatchChapterRequest {
   confirm_structural_edit?: boolean;
 }
 /**
- * Fields to update on the chapter. At least one property must be provided.
+ * Fields to update on a chapter via the outline canvas patch route (V1.72).
  */
 export interface NexusOutlinePatchChapterSet {
   /**

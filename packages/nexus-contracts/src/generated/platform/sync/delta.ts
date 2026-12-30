@@ -11,11 +11,19 @@ export interface Delta {
   /**
    * Target aggregate type for this delta
    */
-  delta_type: "world" | "key_block" | "timeline_event" | "fork_branch" | "memory_item" | "story_manifest";
+  delta_type:
+    /**
+     * Delta target aggregate type (data-model-v1.md §5.12)
+     */
+    "world" | "key_block" | "timeline_event" | "fork_branch" | "memory_item" | "story_manifest";
   /**
    * Operation to apply
    */
-  operation: "create" | "update" | "upsert" | "delete" | "append";
+  operation:
+    /**
+     * Delta operation (data-model-v1.md §5.12)
+     */
+    "create" | "update" | "upsert" | "delete" | "append";
   /**
    * Sub-type (e.g., 'character' when delta_type='key_block')
    */
@@ -30,6 +38,9 @@ export interface Delta {
   payload: {
     [k: string]: unknown | undefined;
   };
+  /**
+   * Optional source anchor for provenance
+   */
   source_anchor?: NexusSourceAnchor;
   /**
    * Local timestamp of this delta (RFC 3339 UTC)
@@ -37,7 +48,7 @@ export interface Delta {
   local_timestamp: string;
 }
 /**
- * Optional source anchor for provenance
+ * Value object for referencing platform Story summary entities without uploading full text. Aligned with data-model-v1.md §6.1.
  */
 export interface NexusSourceAnchor {
   /**

@@ -27,5 +27,9 @@ export interface ExploreHit {
   /**
    * Effective visibility when exposed by Explore
    */
-  visibility?: "private" | "unlisted" | "public";
+  visibility?:
+    /**
+     * Visibility/access level (data-model-v1.md §5.3)
+     */
+    "private" | "unlisted" | "public";
 }

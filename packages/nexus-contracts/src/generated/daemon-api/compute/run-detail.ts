@@ -38,7 +38,13 @@ export interface RunDetail {
   invocation_params?: {
     [k: string]: unknown | undefined;
   };
+  /**
+   * Full module output proposals. Present only when status is "succeeded".
+   */
   proposals?: NexusComputeOutputEnvelope;
+  /**
+   * Honest error detail when status is "failed".
+   */
   error?: NexusErrorResponse;
   /**
    * ISO 8601 UTC timestamp of run creation.
@@ -58,7 +64,7 @@ export interface RunDetail {
   timeline_event_ids?: string[];
 }
 /**
- * Full module output proposals. Present only when status is "succeeded".
+ * Standard 4-part output envelope returned by a WASM compute module (V1.61 ABI, compass Q8). Modules emit state deltas to apply, timeline events to append (aligned with V1.60 timeline.event.append), new KnowledgeEntries to create, and a module-declared freeform report. The host applies these in order: state_delta -> new_key_blocks -> timeline_events, then surfaces battle_report.
  */
 export interface NexusComputeOutputEnvelope {
   /**
@@ -131,11 +137,19 @@ export interface NexusTimelineEvent {
   /**
    * Type of timeline event
    */
-  event_type: "story_advance" | "state_update" | "fork_marker" | "official_progression" | "publish_marker";
+  event_type:
+    /**
+     * Timeline event type (data-model-v1.md §5.6)
+     */
+    "story_advance" | "state_update" | "fork_marker" | "official_progression" | "publish_marker";
   /**
    * Event status
    */
-  status: "canon" | "provisional" | "rejected";
+  status:
+    /**
+     * Timeline event status (data-model-v1.md §5.6)
+     */
+    "canon" | "provisional" | "rejected";
   /**
    * Sequence number within the branch
    */
@@ -170,7 +184,7 @@ export interface NexusTimelineEvent {
   created_at: string;
 }
 /**
- * Honest error detail when status is "failed".
+ * Canonical Daemon API error detail. The daemon wraps this as `{ success: false, error: ErrorResponse, request_id?: string }` on the wire; this schema models the stable, contract-locked `error` detail shared across all Daemon API failure paths (F-E1).
  */
 export interface NexusErrorResponse {
   /**

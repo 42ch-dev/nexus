@@ -31,15 +31,27 @@ export interface World {
   /**
    * World status
    */
-  status: "active" | "paused" | "archived";
+  status:
+    /**
+     * World status (data-model-v1.md §5.3)
+     */
+    "active" | "paused" | "archived";
   /**
    * World visibility
    */
-  visibility: "private" | "unlisted" | "public";
+  visibility:
+    /**
+     * Visibility/access level (data-model-v1.md §5.3)
+     */
+    "private" | "unlisted" | "public";
   /**
    * Timeline evolution policy
    */
-  time_policy: "manual" | "owner_driven" | "event_driven";
+  time_policy:
+    /**
+     * World timeline evolution policy (data-model-v1.md §5.3)
+     */
+    "manual" | "owner_driven" | "event_driven";
   /**
    * Current canon revision number
    */

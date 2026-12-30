@@ -15,7 +15,11 @@ export interface PublishStoryResponse {
   /**
    * Publish result
    */
-  outcome: "submitted" | "published" | "rejected" | "invalid_state";
+  outcome:
+    /**
+     * Outcome of a publish-story operation (platform Publish API wire)
+     */
+    "submitted" | "published" | "rejected" | "invalid_state";
   /**
    * Human-readable detail (validation errors, server notes)
    */

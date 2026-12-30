@@ -42,6 +42,9 @@ export interface NexusWorldKbEntityProjection {
    * Entity content type (entity-scope-model §5.1.1).
    */
   block_type:
+    /**
+     * KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
+     */
     | "character"
     | "ability"
     | "scene"

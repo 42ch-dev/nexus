@@ -32,11 +32,18 @@ export interface SyncCommand {
    * Normalized business action type
    */
   command_type:
+    /**
+     * Sync command type (data-model-v1.md §5.10)
+     */
     "advance_world" | "inject_future_event" | "extract_kb" | "sync_push" | "sync_pull" | "fork_world" | "publish_story";
   /**
    * Command origin
    */
-  origin: "local_user" | "local_agent" | "official_creator" | "system";
+  origin:
+    /**
+     * Command origin (data-model-v1.md §5.10)
+     */
+    "local_user" | "local_agent" | "official_creator" | "system";
   /**
    * Whether this execution requires manuscript output
    */
@@ -44,7 +51,11 @@ export interface SyncCommand {
   /**
    * Command execution status
    */
-  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  status:
+    /**
+     * Command execution status (data-model-v1.md §5.10)
+     */
+    "pending" | "running" | "completed" | "failed" | "cancelled";
   /**
    * User who requested the command
    */

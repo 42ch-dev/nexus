@@ -27,11 +27,18 @@ export interface Memory {
   /**
    * canon | working | experience
    */
-  memory_type: "canon" | "working" | "experience";
+  memory_type:
+    /**
+     * MemoryItem type (data-model-v1.md §5.8)
+     */
+    "canon" | "working" | "experience";
   /**
    * Content morphology sub-type (per ADR-001)
    */
   memory_kind?:
+    /**
+     * Memory content kind (data-model-v1.md §5.8, ADR-001)
+     */
     | "story_summary"
     | "research_material"
     | "review_note"
@@ -44,7 +51,11 @@ export interface Memory {
   /**
    * MemoryItem status
    */
-  status: "active" | "superseded" | "archived";
+  status:
+    /**
+     * Memory status (data-model-v1.md §5.8)
+     */
+    "active" | "superseded" | "archived";
   /**
    * Memory summary text
    */
