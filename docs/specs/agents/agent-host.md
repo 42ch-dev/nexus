@@ -10,7 +10,7 @@ Host boundaries, provider model, capability contract, ownership/readiness semant
 
 | Attribute | Value |
 | --- | --- |
-| **Status** | Normative — `agents-hub 0.5.5` is the harness implementation source; Nexus retains the wire and product contracts |
+| **Status** | Normative — `agents-hub 0.6.0` is the harness implementation source; Nexus retains the wire and product contracts |
 | **Document class** | Master |
 | **Normative scope** | Host boundaries, provider model, capability contract, ownership/readiness semantics, security/supervision invariants |
 | **Related** | [`local-runtime-boundary.md`](../architecture/local-runtime-boundary.md), [`acp-client-tech-spec.md`](acp-client-tech-spec.md), [`2026-12-29-replace-agent-harness-with-agents-hub.md`](../../../.agents/adr/implemented/architecture/2026-12-29-replace-agent-harness-with-agents-hub.md) |
@@ -19,7 +19,7 @@ Host boundaries, provider model, capability contract, ownership/readiness semant
 
 ### 1. Purpose
 
-Define the Nexus agent-host boundary hosted by the core/service composition (`nexus-core` + `nexus-core-node`, served by `apps/nexus-service`) under **Managed-only** supervision. The local harness implementation layer — discovery, supervision, process/driver glue and third-party SDK integration — is provided by `agents-hub = 0.5.5`. Nexus keeps its communication contracts and product ownership, admission, readiness and capability semantics.
+Define the Nexus agent-host boundary hosted by the core/service composition (`nexus-core` + `nexus-core-node`, served by `apps/nexus-service`) under **Managed-only** supervision. The local harness implementation layer — discovery, supervision, process/driver glue and third-party SDK integration — is provided by `agents-hub = 0.6.0`. Nexus keeps its communication contracts and product ownership, admission, readiness and capability semantics.
 
 ---
 
@@ -49,7 +49,7 @@ OSS CLI (cli-spec) / apps/nexus42 (direct agents-hub PATH enrichment; raw-spawn 
                  ├─ discovery.rs: config/PATH/registry merge and readiness
                  ├─ wire.rs: TurnFrame/TurnOutcome -> ProviderHostEvent mapping
                  └─ types.rs: retained product DTOs
-                      └─ agents-hub 0.5.5 (crates.io)
+                      └─ agents-hub 0.6.0 (crates.io)
                            ├─ acp driver
                            ├─ claude driver
                            ├─ codex driver
@@ -104,7 +104,7 @@ Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 ac
    - `ToolCallUpdate` → `ToolCallUpdate` (only `output` maps to `content`; status, `is_error`, `exit_code` and `diff` are dropped);
    - `Status` → `Status` (`info` level; the active session id);
    - `StopReason::EndTurn` → `OpFinished(EndTurn)`; `StopReason::MaxTurns` → `OpFinished(MaxTurnRequests)`; `StopReason::Cancelled` → `OpFinished(Cancelled)`;
-   - ACP `max_tokens` and `refusal` are both mapped by `agents-hub 0.5.5` to post-dispatch `Refused(Unsupported)`; the two stop reasons are indistinguishable at the Nexus boundary, so both map to `OpFinished(MaxTokens)` (incomplete, never fabricated as success);
+   - ACP `max_tokens` and `refusal` are both mapped by `agents-hub 0.6.0` to post-dispatch `Refused(Unsupported)`; the two stop reasons are indistinguishable at the Nexus boundary, so both map to `OpFinished(MaxTokens)` (incomplete, never fabricated as success);
    - `Err(Refused)` → `OpFailed` with a retained closed `error_category` token and a 512-byte-bounded message;
    - unrecognized future frames are dropped, and unrecognized stop reasons map to `OpFailed` rather than fabricated success;
    - `TurnOutcome::usage` is dropped because the retained wire event has no usage field;
@@ -138,13 +138,13 @@ Discovery uses `agents-hub` discovery/manifest/probe surfaces while retaining th
 
 ### 7. dsh runtime and Windows launch risk
 
-`agents-hub 0.5.5` requires `deepseek-harness-sdk 0.2.6`. The runtime contract is the SDK 0.2 line: configured command, then nonblank `DSH_RUNTIME_BIN`, then PATH `dsh`; a bad explicit override fails without fallback. Ordinary argv is `--profile sdk`; the pre-0.2 helper and SDK 0.1 compatibility fields are not supported.
+`agents-hub 0.6.0` requires `deepseek-harness-sdk 0.2.6`. The runtime contract is the SDK 0.2 line: configured command, then nonblank `DSH_RUNTIME_BIN`, then PATH `dsh`; a bad explicit override fails without fallback. Ordinary argv is `--profile sdk`; the pre-0.2 helper and SDK 0.1 compatibility fields are not supported.
 
-The all-false permission scope uses an exclusively owned `DSH_HOME` and a closed SDK-profile patch with the tool-producing services omitted, no user profile/plugin/MCP overlays, native tools, no subagents and zero provider retries. Before the first deny-all prompt, close the ordinary initialized harness and initialize this sealed recipe. Retain the recipe and reject later policy changes. The sealed recipe and its zero-advertised-tools and unsolicited shell/editor/run-code rejection behavior are owned by `agents-hub 0.5.5`; Nexus does not currently carry a real-`dsh` runtime proof or CI leg for that enforcement (the prior `nexus-agent-host` `dsh_real_runtime` suite and its `NEXUS_REQUIRE_REAL_DSH=1` step were deleted with that crate), so the claim is not runtime-gated in CI. This is model-tool denial, not an OS/network sandbox; runtime persistence and model networking remain possible.
+The all-false permission scope uses an exclusively owned `DSH_HOME` and a closed SDK-profile patch with the tool-producing services omitted, no user profile/plugin/MCP overlays, native tools, no subagents and zero provider retries. Before the first deny-all prompt, close the ordinary initialized harness and initialize this sealed recipe. Retain the recipe and reject later policy changes. The sealed recipe and its zero-advertised-tools and unsolicited shell/editor/run-code rejection behavior are owned by `agents-hub 0.6.0`; Nexus does not currently carry a real-`dsh` runtime proof or CI leg for that enforcement (the prior `nexus-agent-host` `dsh_real_runtime` suite and its `NEXUS_REQUIRE_REAL_DSH=1` step were deleted with that crate), so the claim is not runtime-gated in CI. This is model-tool denial, not an OS/network sandbox; runtime persistence and model networking remain possible.
 
-One cleanup owner retains the session and sealed-home lease through SDK close. A caller's wait deadline neither aborts that owner nor proves the child stopped. Confirmed direct-child exit permits completion; otherwise retain actionable `Interrupted`/`cleanup_unconfirmed`. Restart without birth-verified identity must not blindly kill a PID or claim process-tree cleanup.
+One cleanup owner retains the session and sealed-home lease through SDK close. A caller's wait deadline neither aborts that owner nor proves the child stopped. Confirmed direct-child exit permits completion; otherwise retain actionable `Interrupted`/`cleanup_unconfirmed`. Restart without birth-verified identity must not blindly kill a PID or claim process-tree cleanup. On macOS and Linux, `agents-hub 0.6.0`'s reclaim observation is fail-closed: survivors observed during polling are re-checked directly on the final pass, an unverifiable or unaccounted previously observed PID yields `Unverified`, and a previously observed zombie prevents a `Gone` classification (`src/supervise/reclaim.rs:120-135,161-207,229-252,511-512`); the Windows reclaim path is unchanged.
 
-**Windows dsh launch risk:** `deepseek-harness-sdk 0.2.6` rejects non-PE Windows launch programs through its own `validate_launch_program`; `agents-hub 0.5.5`'s `DshDriver` uses the SDK only for protocol types and framing and launches through its own supervisor, which discovers `.cmd` shims via `PATHEXT`, verifies file trust, validates batch argv (`--profile sdk` is batch-safe) and contains the tree in a Windows Job Object. The old `nexus-agent-host` direct SDK edge that called the SDK launch path is deleted, so `deepseek-harness-sdk 0.2.6` is reached only transitively through `agents-hub`. Assessment conclusion: residual-risk — the source-level launch path and the cross-platform stub test (`crates/nexus-core/tests/windows_dsh_launch.rs`) pass on Unix, and the Windows CI leg runs the same test with a `dsh.cmd` fixture; real Windows execution (`CreateProcess`/`cmd.exe` `.cmd` launch, npm global bin DACL trust, Job Object reclaim) remains unverified locally and is covered by that Windows CI leg. A Windows install whose only entry point is `dsh.ps1` stays unsupported; use `dsh.exe` or `dsh.cmd`. The replacement ADR records the full assessment.
+**Windows dsh launch risk:** `deepseek-harness-sdk 0.2.6` rejects non-PE Windows launch programs through its own `validate_launch_program`; `agents-hub 0.6.0`'s `DshDriver` uses the SDK only for protocol types and framing and launches through its own supervisor, which discovers `.cmd` shims via `PATHEXT`, verifies file trust, validates batch argv (`--profile sdk` is batch-safe) and contains the tree in a Windows Job Object. The old `nexus-agent-host` direct SDK edge that called the SDK launch path is deleted, so `deepseek-harness-sdk 0.2.6` is reached only transitively through `agents-hub`. Assessment conclusion: residual-risk — the source-level launch path and the cross-platform stub test (`crates/nexus-core/tests/windows_dsh_launch.rs`) pass on Unix, and the Windows CI leg runs the same test with a `dsh.cmd` fixture; real Windows execution (`CreateProcess`/`cmd.exe` `.cmd` launch, npm global bin DACL trust, Job Object reclaim) remains unverified locally and is covered by that Windows CI leg. A Windows install whose only entry point is `dsh.ps1` stays unsupported; use `dsh.exe` or `dsh.cmd`. The replacement ADR records the full assessment.
 
 ---
 

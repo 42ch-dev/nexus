@@ -1440,7 +1440,7 @@ describe('security-stream (P4-T2)', () => {
       // `mirror: null` marks the row whose terminal may not reach the transport
       // lane at all (the JSON-RPC prompt failure tears the transport down);
       // `nonSuccessOnly` marks a row whose exact terminal is not pinned because
-      // agents-hub 0.5.5 maps ACP `max_tokens` and `refusal` to the identical
+      // agents-hub 0.6.0 maps ACP `max_tokens` and `refusal` to the identical
       // post-dispatch `Refused(Unsupported)`. That row asserts only that
       // refusal is never reported as a success.
       const rows = [
