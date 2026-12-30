@@ -536,15 +536,25 @@ nexus-spoke-adapter/src/
     host_manifest_port.rs           ← impl HostManifestPort for NexusAdapter (self manifest + list_peer, both production; V1.155 P0 N-C3 closes the last stub)
     computable_port.rs              ← impl ComputablePort for NexusAdapter (production, V1.146 P2 T2)
     fork_port.rs                    ← impl ForkTimelineQueryPort for NexusAdapter (production, V1.146 P2 T3)
+    knowledge_view_port.rs          ← optional standalone impl KnowledgeViewPort + KnowledgeHydrationPort for NexusAdapter (not in BaselinePorts/FullPorts)
     ── Adapter-internal capabilities ──
     activation.rs                   ← Lore activation engine (V1.149 / DF-74) — default-on; full spoke `modules.activation` dialect + Relation hop expand (see §7.4 Lore activation)
     mca_read.rs                     ← SpokeBackedKbStore wrapper (V1.145 P2) — implements KbStore by translating KbQuery → spoke Scope + NexusAdapter::list_knowledge_entries_scoped
     narrative_read.rs               ← Timeline ordering through adapter boundary (V1.146 P1) — NexusAdapter::list_timeline_events_ordered
+  narrative_module_packs.rs         ← Pure re-export of SPOKE 0.20 Narrative Module Pack & OpenLoop validators (strictly isolated from DF-77 pack.rs)
 examples/
   baseline_adapter.rs               ← reference in-memory mock (for port shape reference)
 ```
 
 **Adapter struct:** `NexusAdapter`, imported as `nexus_spoke_adapter::NexusAdapter`.
+
+##### SPOKE 0.20 capability wiring: `spoke-assemble-exclusion`, optional view/hydration ports, and Narrative Module Packs
+
+| Surface | Contract |
+|---------|----------|
+| **`spoke-assemble-exclusion`** | Advertised in `LOCAL_CAPABILITIES` alongside `ke-ownership` (it is a capability conjunct on `assemble`, not a new op). It declares that `assemble` preserves concrete entry `revision` values and enforces exact `(entry_id, revision)` `exclude_injected` deduplication across rounds, failing closed when a candidate lacks a revision or when the exclusion capability is not negotiated. |
+| **`KnowledgeViewPort` / `KnowledgeHydrationPort`** | Implemented as **standalone optional ports** on `NexusAdapter` in `src/adapter/knowledge_view_port.rs`. Neither port widens `BaselinePorts` or `FullPorts` (`examples/baseline_adapter.rs` remains unchanged). `build_section_catalog` projects stored `kb_key_blocks.body_json` fields in fixed order (`summary`, `tags`, `attributes`, `state`) using canonical compact sorted-key JSON and pure Rust FIPS 180-4 SHA-256 digests with contiguous half-open UTF-8 `byte_range` spans. **Conceptual separation:** these SPOKE L0/L1/L2 section-outline and revision/digest-anchored hydration ports are completely independent from `nexus-core`'s `ActorKnowledgeView` (actor-facing admitted read-only snapshot). **Manifest / Connect boundary:** `spoke-knowledge-view` is **not** advertised in `LOCAL_CAPABILITIES`, and there is **no** remote `knowledge.hydrate` Connect operation. |
+| **`narrative_module_packs.rs` vs DF-77 `pack.rs`** | `src/narrative_module_packs.rs` purely re-exports SPOKE 0.20's Narrative Module Pack (`participant`, `dyadic`, `shared`) and `OpenLoop` schema validators and one-way transition helpers with zero local branching or `SpokeReject` construction. It is strictly isolated from DF-77 `src/pack.rs` (lore bundle JSON transport envelope carrying `modules.pack`, `entries`, `relations`, and optional `source_anchors`). Types and validators from the two modules must not be mixed. |
 
 ##### Lore activation engine — default-on + Relation hop expand (DF-74)
 
