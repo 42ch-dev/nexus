@@ -711,6 +711,22 @@ pub trait WorkspaceExecutor: Send + Sync {
         false
     }
 
+    /// Resolve the server-recorded runtime-lock holder of the running schedule
+    /// run bound to the trusted session identity, when one owns it.
+    ///
+    /// `creator_id` and `session_id` are the orchestration context-injected
+    /// `_creator_id` / `_session_id` capability inputs, never a caller-supplied
+    /// holder. The production executor looks up the running schedule row that
+    /// owns `session_id`; every other executor resolves `None`, so a Work
+    /// commit keeps acquiring its own lock.
+    async fn trusted_schedule_holder(
+        &self,
+        _creator_id: &str,
+        _session_id: &str,
+    ) -> Option<String> {
+        None
+    }
+
     /// Commit one Work artifact byte write (`Works/<work_ref>/<rel_child>`).
     ///
     /// The single production implementation delegates to the core byte-write

@@ -29,7 +29,7 @@
 use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{
     claim_work_ref_with_recording, publish_work_identity_with_recording, require_executor,
-    resolve_works_dirs, ScaffoldBatch,
+    resolve_schedule_holder, resolve_works_dirs, ScaffoldBatch, TrustedRunIdentity,
 };
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
@@ -163,6 +163,7 @@ impl Capability for ScriptProjectScaffold {
     // Work artifact port; the length is inherent to the scaffold batch.
     #[allow(clippy::too_many_lines)]
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: ScaffoldInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("script.project_scaffold input: {e}"))
         })?;
@@ -178,6 +179,7 @@ impl Capability for ScriptProjectScaffold {
 
         let executor = require_executor(self.executor.as_ref())?;
         let recording = executor.records_work_artifacts();
+        let trusted_holder = resolve_schedule_holder(identity, executor).await;
         let (workspace_root, resolved_works) = resolve_works_dirs(executor, &self.works_root)?;
         let work_dir = resolved_works.join(&work_ref);
         let scripts_dir = work_dir.join("Scripts");
@@ -256,7 +258,13 @@ impl Capability for ScriptProjectScaffold {
 
             // One flush for the whole scaffold: the port resolves the Work and
             // takes its runtime lock once, before the identity is published.
-            tx.flush(executor, &workspace_root, &work_ref).await?;
+            tx.flush(
+                executor,
+                &workspace_root,
+                &work_ref,
+                trusted_holder.as_deref(),
+            )
+            .await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),
@@ -538,7 +546,7 @@ mod tests {
             scaffold_content,
         )
         .expect("stage scaffold README");
-        tx.flush(executor.as_ref(), tmp.path(), "user-data-survival")
+        tx.flush(executor.as_ref(), tmp.path(), "user-data-survival", None)
             .await
             .expect("flush the staged README over the user file");
         assert_eq!(

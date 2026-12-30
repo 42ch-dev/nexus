@@ -146,7 +146,9 @@ fn shell_quote(value: &str) -> String {
 fn probe_env(home: &Path, fixture_dir: &Path) -> ProbeEnv {
     let mut env = ProbeEnv::current();
     env.home = home.to_path_buf();
-    env.deadline = std::time::Duration::from_secs(10);
+    // windows-latest runners cold-start the stub shim much slower than unix CI,
+    // so the test probe budget is raised there without touching production defaults.
+    env.deadline = std::time::Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
     let mut vars = HashMap::new();
     vars.insert(
         "PATH".to_owned(),

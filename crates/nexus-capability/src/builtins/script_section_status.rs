@@ -34,7 +34,10 @@ use super::game_bible_section_status::{
     extract_frontmatter_field, replace_frontmatter_field, validate_transition,
 };
 use super::novel_scaffold_sanitize::validate_work_ref;
-use super::work_commit::{commit_work_bytes, require_executor, resolve_works_dirs};
+use super::work_commit::{
+    commit_work_bytes_with_holder, require_executor, resolve_schedule_holder, resolve_works_dirs,
+    TrustedRunIdentity,
+};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -115,6 +118,7 @@ impl Capability for ScriptSectionStatusUpdate {
     }
 
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: SectionStatusInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("script.section_status.update input: {e}"))
         })?;
@@ -126,6 +130,7 @@ impl Capability for ScriptSectionStatusUpdate {
             .as_deref()
             .map_or_else(|| self.works_root.clone(), PathBuf::from);
         let executor = require_executor(self.executor.as_ref())?;
+        let trusted_holder = resolve_schedule_holder(identity, executor).await;
         let (workspace_root, resolved_works) = resolve_works_dirs(executor, &works_root)?;
 
         let work_dir = resolved_works.join(&work_ref);
@@ -193,12 +198,13 @@ impl Capability for ScriptSectionStatusUpdate {
                     inp.section_path
                 ))
             })?;
-        commit_work_bytes(
+        commit_work_bytes_with_holder(
             executor,
             &workspace_root,
             &work_ref,
             rel_child,
             &updated_content,
+            trusted_holder.as_deref(),
         )
         .await?;
 

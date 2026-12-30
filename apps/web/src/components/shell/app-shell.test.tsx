@@ -5,7 +5,7 @@
  *    toast (same sentence) and never navigate — the chunk stays unrequested.
  *  - Theme toggle switches light/dark through the existing token mechanism.
  */
-import { type ComponentType } from 'react';
+import { type ComponentType, act } from 'react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -20,7 +20,9 @@ import { SettingsModalProvider } from '@/components/layout/settings-modal-contex
 import { ThemeProvider } from '@/components/theme-provider';
 import { i18n } from '@/lib/i18n/config';
 import { appsForEntrance, RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
-import { renderInApp } from '@/test/test-providers';
+import { isUnlocked } from '@/lib/activation-store';
+import { makeQueryClient, renderInApp } from '@/test/test-providers';
+import { queryKeys } from '@/lib/nexus/query-keys';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient } from '@/lib/nexus';
 import { useSetActiveCreatorId } from '@/lib/active-creator-context';
@@ -264,6 +266,122 @@ describe('AppShell', () => {
       expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
     );
     expect(window.localStorage.getItem('nexus-activation:creator-b')).toBeNull();
+  });
+
+  it('revokes rail and route memory access when worlds empty and restores when worlds return', async () => {
+    let currentWorlds = [{ world_id: 'world-1', title: 'World One' }];
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds: currentWorlds })),
+    );
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    const memoryDef = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    const originalLoad = memoryDef.load;
+    memoryDef.load = () =>
+      Promise.resolve({ default: () => <div data-testid="memory-lazy-page">memory</div> });
+    const qc = makeQueryClient();
+    try {
+      renderInApp(
+        <ThemeProvider>
+          <SettingsModalProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/worlds" element={<div data-testid="world-page">world</div>} />
+                <Route path="/memory" element={<AppModuleRoute appId="memory" />} />
+              </Route>
+            </Routes>
+          </SettingsModalProvider>
+        </ThemeProvider>,
+        {
+          activeCreatorId: 'creator-a',
+          client: new BrowserClient(),
+          initialRouterEntries: ['/memory'],
+          queryClient: qc,
+        },
+      );
+      expect(await screen.findByTestId('memory-lazy-page')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'));
+      expect(isUnlocked('creator-a', 'memory')).toBe(true);
+
+      currentWorlds = [];
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: queryKeys.memory.worlds() });
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+      );
+      expect(isUnlocked('creator-a', 'memory')).toBe(false);
+      expect(await screen.findByTestId('world-page')).toBeInTheDocument();
+      expect(await screen.findByText('世界开始运转后解锁「记忆」')).toBeInTheDocument();
+      expect(screen.queryByTestId('memory-lazy-page')).not.toBeInTheDocument();
+
+      currentWorlds = [{ world_id: 'world-1', title: 'World One' }];
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: queryKeys.memory.worlds() });
+      });
+      await waitFor(() => expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'));
+      expect(isUnlocked('creator-a', 'memory')).toBe(true);
+      await userEvent.setup().click(screen.getByTestId('rail-item-memory'));
+      expect(await screen.findByTestId('memory-lazy-page')).toBeInTheDocument();
+    } finally {
+      memoryDef.load = originalLoad;
+    }
+  });
+
+  it('keeps a persisted memory unlock while the initial worlds fetch is pending', async () => {
+    let releaseWorlds!: () => void;
+    const worldsGate = new Promise<void>((resolve) => {
+      releaseWorlds = resolve;
+    });
+    window.localStorage.setItem('nexus-activation:creator-a', JSON.stringify({ memory: true }));
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', async () => {
+        await worldsGate;
+        return HttpResponse.json({ worlds: [] });
+      }),
+    );
+    renderShell('content-creator');
+    await waitFor(() => expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'));
+    expect(isUnlocked('creator-a', 'memory')).toBe(true);
+
+    releaseWorlds();
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
+    expect(isUnlocked('creator-a', 'memory')).toBe(false);
+  });
+
+  it('revokes memory after unlock when the worlds fetch fails', async () => {
+    let failWorlds = false;
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () =>
+        failWorlds
+          ? HttpResponse.json({ error: 'boom' }, { status: 500 })
+          : HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'World One' }] }),
+      ),
+    );
+    const qc = makeQueryClient();
+    renderInApp(
+      <ThemeProvider>
+        <SettingsModalProvider>
+          <AppShell />
+        </SettingsModalProvider>
+      </ThemeProvider>,
+      {
+        activeCreatorId: 'creator-a',
+        client: new BrowserClient(),
+        queryClient: qc,
+      },
+    );
+    await waitFor(() => expect(screen.getByTestId('rail-item-memory').tagName).toBe('A'));
+
+    failWorlds = true;
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: queryKeys.memory.worlds() });
+    });
+    await waitFor(() => expect(isUnlocked('creator-a', 'memory')).toBe(false));
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
   });
 
   it('issues a single worlds GET when /memory mounts scoped and unscoped observers', async () => {

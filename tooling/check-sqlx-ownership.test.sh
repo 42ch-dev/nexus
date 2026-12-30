@@ -55,6 +55,8 @@ expect allowed_local_db 0 "SQL ownership guard OK"
 expect disallowed_query 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new_site.rs"
 expect disallowed_query 1 "2 unmatched SQL site(s)"
 expect disallowed_query 1 "move the query into crates/nexus-local-db behind a typed function or port"
+expect disallowed_query 1 "tooling/sqlx-query-allowlist.tsv"
+expect disallowed_query 1 "path<TAB>symbol<TAB>expected_count<TAB>disposition"
 # 3. New macro queries outside the owner fail and name the file.
 expect disallowed_macro 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new_macro.rs"
 expect disallowed_macro 1 "2 unmatched SQL site(s)"
@@ -66,7 +68,25 @@ expect disallowed_nested_turbofish 1 "1 unmatched SQL site(s)"
 expect disallowed_multiline_whitespace 1 "FAILED: unmatched SQL site: crates/nexus-core/src/wrapped.rs:4 wrapped ×3"
 expect disallowed_multiline_whitespace 1 "1 unmatched SQL site(s)"
 expect disallowed_alias_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/alias.rs"
-expect disallowed_alias_import 1 "1 unmatched SQL site(s)"
+expect disallowed_alias_import 1 "2 unmatched SQL site(s)"
+# 4d. Grouped, renamed, crate-alias and glob imports resolve their query calls.
+expect disallowed_grouped_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/grouped.rs"
+expect disallowed_grouped_import 1 "3 unmatched SQL site(s)"
+expect disallowed_renamed_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/renamed.rs"
+expect disallowed_renamed_import 1 "2 unmatched SQL site(s)"
+expect disallowed_crate_alias 1 "FAILED: unmatched SQL site: crates/nexus-core/src/aliased.rs"
+expect disallowed_crate_alias 1 "2 unmatched SQL site(s)"
+expect disallowed_glob_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/globbed.rs"
+expect disallowed_glob_import 1 "1 unmatched SQL site(s)"
+# 4g. Outer brace groups resolve their nested sqlx imports.
+expect disallowed_outer_brace_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/outer.rs:4 load ×2"
+expect disallowed_outer_brace_import 1 "2 unmatched SQL site(s)"
+# 4f. Two same-line sqlx::query calls count as two occurrences.
+expect disallowed_same_line_count 1 "FAILED: unmatched SQL site: crates/nexus-core/src/same_line.rs:4 twice ×2"
+expect allowed_non_query_import 0 "SQL ownership guard OK"
+# 4e. Direct-file targets keep the crates/... fixture base.
+expect allowed_local_db/crates/nexus-local-db/src/repo.rs 0 "SQL ownership guard OK"
+expect disallowed_query/crates/nexus-core/src/new_site.rs 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new_site.rs"
 # 4b. Nested block comments do not mask following production code.
 expect nested_block_comment 1 "FAILED: unmatched SQL site: crates/nexus-core/src/comment.rs"
 # 4c. cfg(test) item bodies, semicolon items and out-of-line test modules are excluded.

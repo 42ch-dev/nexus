@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { isUnlocked, unlock, useActivation } from '@/lib/activation-store';
+import { isUnlocked, revoke, unlock, useActivation } from '@/lib/activation-store';
 
 const KEY = 'nexus-activation:creator-a';
 
@@ -58,5 +58,31 @@ describe('activation store', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
     });
     expect(result.current.isUnlocked('work')).toBe(true);
+  });
+
+  it('revoke removes only the target app and notifies subscribers', () => {
+    unlock('creator-a', 'work');
+    unlock('creator-a', 'memory');
+    const { result } = renderHook(() => useActivation('creator-a'));
+    expect(result.current.isUnlocked('memory')).toBe(true);
+
+    act(() => revoke('creator-a', 'memory'));
+    expect(result.current.isUnlocked('memory')).toBe(false);
+    expect(result.current.isUnlocked('work')).toBe(true);
+    expect(isUnlocked('creator-b', 'memory')).toBe(false);
+    expect(window.localStorage.getItem(KEY)).toBe(JSON.stringify({ work: true }));
+
+    act(() => revoke('creator-a', 'work'));
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('revoke ignores non-writable app ids and locked apps without writing', () => {
+    unlock('creator-a', 'work');
+    const before = window.localStorage.getItem(KEY);
+    revoke('creator-a', 'session');
+    revoke('creator-a', 'world');
+    revoke('creator-a', 'memory');
+    expect(window.localStorage.getItem(KEY)).toBe(before);
+    expect(isUnlocked('creator-a', 'work')).toBe(true);
   });
 });

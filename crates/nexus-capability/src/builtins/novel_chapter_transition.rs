@@ -6,7 +6,9 @@
 //!
 //! Design: novel-writing/workflow-profile.md §4.1.2 (truth model), §5.1 (finalize gate).
 
-use super::work_commit::{commit_work_bytes, require_executor};
+use super::work_commit::{
+    commit_work_bytes_with_holder, require_executor, resolve_schedule_holder, TrustedRunIdentity,
+};
 use super::world::admitted_creator_view_scope;
 use super::world_refs_validate::{
     validate_world_refs, ValidationStage, WorldRefSeverity, WorldRefsValidationParams,
@@ -131,6 +133,7 @@ impl Capability for NovelChapterTransition {
     }
 
     async fn run(&self, input: Value) -> Result<Value, CapabilityError> {
+        let identity = TrustedRunIdentity::from_input(&input);
         let inp: TransitionInput = serde_json::from_value(input).map_err(|e| {
             CapabilityError::InputInvalid(format!("novel.chapter_transition input: {e}"))
         })?;
@@ -173,8 +176,16 @@ impl Capability for NovelChapterTransition {
                     &inp.to_status,
                 ) {
                     let executor = require_executor(self.executor.as_ref())?;
-                    commit_work_bytes(executor, Path::new(ws_root), work_ref, rel_child, &updated)
-                        .await?;
+                    let trusted_holder = resolve_schedule_holder(identity, executor).await;
+                    commit_work_bytes_with_holder(
+                        executor,
+                        Path::new(ws_root),
+                        work_ref,
+                        rel_child,
+                        &updated,
+                        trusted_holder.as_deref(),
+                    )
+                    .await?;
                     info!(
                         path = %full_path.display(),
                         status = %inp.to_status,
