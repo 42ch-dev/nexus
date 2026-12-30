@@ -2,14 +2,17 @@
 //! `ProviderHostEvent` contract.
 //!
 //! The mapping is intentionally lossy where the retained wire schema has no
-//! field: tool input, tool lifecycle metadata, status level and turn usage are
-//! dropped. See the replacement ADR and `docs/specs/agents/agent-host.md`.
+//! field: tool input, tool lifecycle metadata and status level are dropped.
+//! Turn usage snapshots (`TurnFrame::Usage` and `TurnOutcome::usage`) are
+//! emitted as internal sanitized numeric `tracing` events on target
+//! `nexus_core::host::usage` while the wire contract stays frozen per R2.
+//! See the replacement ADR and `docs/specs/agents/agent-host.md`.
 //!
 //! Every mapped turn produces exactly one terminal event (`OpFinished` or
 //! `OpFailed`). [`WireTurn`] latches the terminal so a later frame or a second
 //! finish is rejected instead of being appended after the terminal.
 
-use agents_hub::{Refusal, Refused, StopReason, TurnFrame, TurnOutcome};
+use agents_hub::{FailureStage, Refusal, Refused, StopReason, TurnFrame, TurnOutcome, Usage};
 use nexus_contracts::generated::core::provider_host_event::{
     ProviderHostEventFinishReason, ProviderHostEventOpFailed, ProviderHostEventOpFinished,
     ProviderHostEventPlanUpdate, ProviderHostEventStatus, ProviderHostEventStatusLevel,
@@ -88,20 +91,46 @@ pub(crate) fn frame_to_wire(
                 content: text.clone(),
             }))
         }
+        TurnFrame::Usage { usage } => {
+            emit_usage_telemetry(session_id, op_id, "frame", usage.to_usage());
+            None
+        }
         _ => None,
     }
 }
 
+/// Record a sanitized numeric-only usage snapshot on `nexus_core::host::usage`.
+fn emit_usage_telemetry(session_id: &str, op_id: &str, phase: &'static str, usage: Usage) {
+    tracing::info!(
+        target: "nexus_core::host::usage",
+        session_id = session_id,
+        op_id = op_id,
+        phase = phase,
+        input_tokens = usage.input_tokens,
+        output_tokens = usage.output_tokens,
+        cache_read_tokens = usage.cache_read_tokens,
+        cache_write_tokens = usage.cache_write_tokens,
+        reasoning_tokens = usage.reasoning_tokens,
+        context_window_used = usage.context_window_used,
+        context_window_size = usage.context_window_size,
+        "turn usage snapshot"
+    );
+}
+
 /// Map one completed turn outcome to exactly one terminal wire event.
 ///
-/// `TurnOutcome::usage` is dropped because the retained wire event has no
-/// usage field. An unrecognized future stop reason maps to `OpFailed` rather
+/// `TurnOutcome::usage`, when present, is emitted as internal sanitized numeric
+/// telemetry on `nexus_core::host::usage` because the retained wire event has
+/// no usage field. An unrecognized future stop reason maps to `OpFailed` rather
 /// than fabricating a successful `OpFinished`.
 pub(crate) fn outcome_to_wire(
     session_id: &str,
     op_id: &str,
     outcome: TurnOutcome,
 ) -> ProviderHostEvent {
+    if let Some(usage) = outcome.usage {
+        emit_usage_telemetry(session_id, op_id, "outcome", usage);
+    }
     let reason = match outcome.stop {
         StopReason::EndTurn => ProviderHostEventFinishReason::EndTurn,
         StopReason::MaxTurns => ProviderHostEventFinishReason::MaxTurnRequests,
@@ -124,21 +153,34 @@ pub(crate) fn outcome_to_wire(
 
 /// Map a refused turn to exactly one `OpFailed` terminal wire event.
 ///
+/// Structured closed-set diagnostics are logged on `nexus_core::host::wire`.
 /// The refusal code maps onto the retained closed `error_category` token set
 /// (`timeout`, `stream_closed`, `io_error`, `protocol_error`,
 /// `cleanup_unconfirmed`, `provider_error`), and the message is capped to the
-/// retained 512-byte wire bound. `Refused::source` and
-/// `Refused::prompt_dispatched` are dropped because the retained wire event
-/// has no field for them.
+/// retained 512-byte wire bound.
 pub(crate) fn refusal_to_wire(
     session_id: &str,
     op_id: &str,
     refused: &Refused,
 ) -> ProviderHostEvent {
+    let error_category = refusal_category(refused.code);
+    tracing::warn!(
+        target: "nexus_core::host::wire",
+        session_id = session_id,
+        op_id = op_id,
+        refusal_code = refused.code.as_str(),
+        recovery_class = refused.code.recovery_class().as_str(),
+        failure_stage = refused.stage().as_ref().map(FailureStage::as_str),
+        exit_code = refused.exit_code(),
+        protocol_code = refused.protocol_code(),
+        prompt_dispatched = refused.prompt_dispatched,
+        error_category = error_category,
+        "turn refused"
+    );
     ProviderHostEvent::OpFailed(ProviderHostEventOpFailed {
         session_id: session_id.to_owned(),
         op_id: op_id.to_owned(),
-        error_category: refusal_category(refused.code).to_owned(),
+        error_category: error_category.to_owned(),
         error_message: bounded_error_message(&refused.message),
     })
 }
@@ -528,5 +570,174 @@ mod tests {
             turn.finish(Ok(outcome(StopReason::EndTurn))),
             Err(WireMapError::DuplicateTerminal)
         ));
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordedEvent {
+        target: String,
+        fields: Vec<(String, String)>,
+    }
+
+    struct CaptureVisitor(Vec<(String, String)>);
+
+    impl tracing::field::Visit for CaptureVisitor {
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0.push((field.name().to_owned(), value.to_string()));
+        }
+
+        fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+            self.0.push((field.name().to_owned(), value.to_string()));
+        }
+
+        fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+            self.0.push((field.name().to_owned(), value.to_string()));
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.push((field.name().to_owned(), value.to_owned()));
+        }
+
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push((field.name().to_owned(), format!("{value:?}")));
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct CaptureSubscriber {
+        events: std::sync::Arc<std::sync::Mutex<Vec<RecordedEvent>>>,
+    }
+
+    impl tracing::Subscriber for CaptureSubscriber {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut visitor = CaptureVisitor(Vec::new());
+            event.record(&mut visitor);
+            self.events
+                .lock()
+                .expect("capture lock")
+                .push(RecordedEvent {
+                    target: event.metadata().target().to_owned(),
+                    fields: visitor.0,
+                });
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    fn field_value<'a>(event: &'a RecordedEvent, name: &str) -> Option<&'a str> {
+        event
+            .fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn usage_frame_and_outcome_emit_numeric_telemetry_without_wire_events() {
+        let subscriber = CaptureSubscriber::default();
+        let usage = Usage {
+            input_tokens: 120,
+            output_tokens: 45,
+            cache_read_tokens: Some(30),
+            cache_write_tokens: Some(10),
+            reasoning_tokens: Some(12),
+            cost_usd: Some(0.42),
+            context_window_used: Some(1_024),
+            context_window_size: Some(200_000),
+        };
+        let dispatch = tracing::Dispatch::new(subscriber.clone());
+        let mut turn = WireTurn::new(SESSION, OP);
+        tracing::dispatcher::with_default(&dispatch, || {
+            let mapped = turn
+                .frame(&TurnFrame::Usage {
+                    usage: usage.into(),
+                })
+                .expect("usage frame before terminal");
+            assert!(mapped.is_none(), "TurnFrame::Usage emits no wire event");
+
+            let terminal = turn
+                .finish(Ok(TurnOutcome {
+                    stop: StopReason::EndTurn,
+                    usage: Some(usage),
+                }))
+                .expect("outcome terminal");
+            assert!(matches!(
+                terminal,
+                ProviderHostEvent::OpFinished(ref event)
+                    if matches!(event.reason, ProviderHostEventFinishReason::EndTurn)
+            ));
+        });
+
+        let events = subscriber.events.lock().expect("capture lock").clone();
+        let usage_events: Vec<&RecordedEvent> = events
+            .iter()
+            .filter(|event| event.target == "nexus_core::host::usage")
+            .collect();
+        assert_eq!(usage_events.len(), 2, "frame and outcome usage events");
+        for (expected_phase, event) in [("frame", usage_events[0]), ("outcome", usage_events[1])] {
+            assert_eq!(field_value(event, "phase"), Some(expected_phase));
+            assert_eq!(field_value(event, "input_tokens"), Some("120"));
+            assert_eq!(field_value(event, "output_tokens"), Some("45"));
+            assert_eq!(field_value(event, "cache_read_tokens"), Some("30"));
+            assert_eq!(field_value(event, "cache_write_tokens"), Some("10"));
+            assert_eq!(field_value(event, "reasoning_tokens"), Some("12"));
+            assert_eq!(field_value(event, "context_window_used"), Some("1024"));
+            assert_eq!(field_value(event, "context_window_size"), Some("200000"));
+        }
+    }
+
+    #[test]
+    fn refusal_to_wire_logs_sanitized_fields_without_raw_message() {
+        let sentinel = "SECRET_PROMPT_SENTINEL_WIRE_991";
+        let subscriber = CaptureSubscriber::default();
+        let refused = Refused::new(Refusal::ProtocolError, sentinel)
+            .with_diagnostic(
+                agents_hub::DiagnosticContext::new(FailureStage::Stream).with_protocol_code(-32602),
+            )
+            .with_exit_code(42)
+            .with_prompt_dispatched(true);
+        let dispatch = tracing::Dispatch::new(subscriber.clone());
+        let event =
+            tracing::dispatcher::with_default(&dispatch, || refusal_to_wire(SESSION, OP, &refused));
+        assert!(matches!(
+            event,
+            ProviderHostEvent::OpFailed(ref failed) if failed.error_category == "protocol_error"
+        ));
+
+        let events = subscriber.events.lock().expect("capture lock").clone();
+        let logged = events
+            .iter()
+            .find(|entry| entry.target == "nexus_core::host::wire")
+            .expect("wire refusal log");
+        assert_eq!(field_value(logged, "refusal_code"), Some("PROTOCOL_ERROR"));
+        assert_eq!(field_value(logged, "recovery_class"), Some("retry"));
+        assert_eq!(field_value(logged, "failure_stage"), Some("stream"));
+        assert_eq!(field_value(logged, "exit_code"), Some("42"));
+        assert_eq!(field_value(logged, "protocol_code"), Some("-32602"));
+        assert_eq!(field_value(logged, "prompt_dispatched"), Some("true"));
+        assert_eq!(
+            field_value(logged, "error_category"),
+            Some("protocol_error")
+        );
+        assert!(
+            logged
+                .fields
+                .iter()
+                .all(|(_, value)| !value.contains(sentinel)),
+            "sanitized wire tracing must never echo refused.message"
+        );
     }
 }

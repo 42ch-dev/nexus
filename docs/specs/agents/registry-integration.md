@@ -15,7 +15,7 @@ This document specifies **ACP agent discovery and selection**, registry caching 
 
 Related docs: nexus-platform `v1-spec/architecture.md` §6.4–6.5, [`cli-spec.md`](../cli/cli-spec.md) §6.8、§11。
 
-**Current owners:** [`crates/nexus-core/src/host/discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) owns the Rust ACP Registry retrieval/cache and config → PATH → registry catalog merge; [`crates/nexus-core/src/host/agents_hub.rs`](../../../crates/nexus-core/src/host/agents_hub.rs) owns provider/session admission through `agents-hub`; [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) owns the CLI registry client/cache and ACP agent subprocesses; [`packages/nexus-provider-acp`](../../../packages/nexus-provider-acp/src/acp.ts) owns the TS service's ACP callback implementation and its agent subprocesses. [`apps/nexus-service/src/index.ts`](../../../apps/nexus-service/src/index.ts) supplies those callbacks to the native core except in domain-only mode. Electron owns the local service lifecycle, not the ACP Registry.
+**Current owners:** [`crates/nexus-core/src/host/discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) owns the Rust ACP Registry retrieval/cache and config → PATH → registry catalog merge (including `harness_entry_hint` description hints and 26-harness `agents-hub` summaries); [`crates/nexus-core/src/host/agents_hub.rs`](../../../crates/nexus-core/src/host/agents_hub.rs) owns provider/session admission through `agents-hub`; [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) owns the CLI registry client/cache and delegates `acp doctor`, `acp probe --agent`, `acp run`, and the `agent list` local harness summary table to `agents-hub` (`register_acp_agent` + trust checks + `ReclaimProof`); [`packages/nexus-provider-acp`](../../../packages/nexus-provider-acp/src/acp.ts) owns the TS service's ACP callback implementation and its agent subprocesses. [`apps/nexus-service/src/index.ts`](../../../apps/nexus-service/src/index.ts) supplies those callbacks to the native core except in domain-only mode. Electron owns the local service lifecycle, not the ACP Registry.
 
 #### 0.1 Upstream registry (canonical source)
 
@@ -100,7 +100,7 @@ A stale cache is returned immediately even when background refresh fails; 24 hou
 
 ### 7. CLI commands
 
-The current CLI `RegistryCommand` has `list` and `inspect`; `nexus42 acp probe --registry` invokes `RegistryClient::refresh()`.
+The current CLI `RegistryCommand` has `list` and `inspect`; `nexus42 acp probe --registry` invokes `RegistryClient::refresh()`. `nexus42 acp doctor` (`--json`, `--agent`, `--probe`, `--login-shell`) runs sanitized `agents-hub` diagnosis over all 26 built-in harness entries (`display_name`, `homepage`, `install_hint`, `login_hint`, `runtime: null` in JSON, optional prompt-free handshake probe). `nexus42 acp agent list` keeps its `--format json` registry payload unchanged and appends a sanitized local 26-harness summary table (via `AgentsHub::discover_summary`) in table mode only. `nexus42 acp probe --agent` and `nexus42 acp run` register the resolved launch command through `AgentsHub::register_acp_agent` (pure-Rust `PATH` resolution, executable/shebang trust checks, fail-closed `DenyAll` approval handler, and confirmed `ReclaimProof` on close).
 
 `nexus42 acp probe` should be reusable by creator registration flows to capture declared capabilities and transport metadata before the platform issues creator credentials.
 

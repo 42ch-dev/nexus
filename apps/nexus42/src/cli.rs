@@ -77,11 +77,19 @@ impl Cli {
     }
 
     /// Commands whose stdout is machine-readable data (`ops inspect --output
-    /// json`): tracing must be routed to stderr so diagnostics never corrupt
-    /// the data stream.
+    /// json`, `acp doctor --json`): tracing must be routed to stderr so
+    /// diagnostics never corrupt the data stream.
     #[must_use]
     pub const fn is_data_output(&self) -> bool {
-        matches!(&self.command, Some(Commands::Ops { .. }))
+        matches!(
+            &self.command,
+            Some(
+                Commands::Ops { .. }
+                    | Commands::Acp {
+                        command: AcpCommand::Doctor { json: true, .. },
+                    }
+            )
+        )
     }
 }
 

@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use agents_hub::manifest::Entry;
 use agents_hub::{
     AcpAgentSpec, AgentsHub, CapabilitySupportSet, Discovered, Discovery, DiscoveryOptions,
-    HostAuthStatus, PathEnrichment, ProbeEnv, ProbeReport, Refusal, Refused, RuntimeHandle,
-    SessionProfile, Transport,
+    FailureStage, HostAuthStatus, PathEnrichment, ProbeEnv, ProbeReport, ProfileBindingAdaptation,
+    Refusal, Refused, RuntimeHandle, RuntimeStatus, SessionProfile, Transport,
 };
 use nexus_contracts::local::acp_runtime::registry_manifest::{
     AgentEntry as RegistryAgentEntry, BinaryDistribution, RegistryManifest,
@@ -918,7 +918,22 @@ pub async fn discover_path_entries(
         let probe_env = probe_env_with_extra_dirs(env, &options.extra_dirs);
         hub.discover(&probe_env).await
     }
-    .map_err(|refused| HostError::internal(format!("agents-hub discovery refused: {refused}")))?;
+    .map_err(|refused| {
+        let diagnostic = format_sanitized_diagnostic(&refused);
+        tracing::warn!(
+            target: "nexus_core::host::discovery",
+            refusal_code = refused.code.as_str(),
+            recovery_class = refused.code.recovery_class().as_str(),
+            stage = refused.stage().as_ref().map(FailureStage::as_str),
+            exit_code = refused.exit_code(),
+            protocol_code = refused.protocol_code(),
+            "agents-hub discovery refused"
+        );
+        HostError::InternalHostError {
+            message: safe_refusal_message(&refused),
+            source: Some(diagnostic),
+        }
+    })?;
 
     let classification = report.classify(&manifest);
     let verdicts: HashMap<&str, &Discovered> = classification
@@ -941,73 +956,99 @@ pub async fn discover_path_entries(
         if configured.contains(&pid) || suppressed.contains(&pid) {
             continue;
         }
-
-        let (protocol_kind, args) = entry_protocol(entry);
-        let command = entry.command.clone().unwrap_or_else(|| entry.id.clone());
-        let display_name = match protocol_kind {
-            ProtocolKind::Acp => format!("{command} (ACP)"),
-            ProtocolKind::NativeCli => format!("{command} (native CLI)"),
-        };
-        let capabilities = match (protocol_kind, pid.0.as_str()) {
-            (ProtocolKind::Acp, _) => CapabilityDescriptor::acp_full(),
-            (ProtocolKind::NativeCli, "dsh-native") => CapabilityDescriptor::dsh_limited(),
-            (ProtocolKind::NativeCli, _) => CapabilityDescriptor::native_cli_limited(),
-        };
-
-        let (launch_command, health) = match verdicts.get(entry.id.as_str()) {
-            Some(Discovered::Verified(handle)) => {
-                let resolved = hub.registry().resolve(handle).map_or_else(
-                    |_| command.clone(),
-                    |runtime| runtime.canonical.to_string_lossy().into_owned(),
-                );
-                (
-                    resolved,
-                    candidate_unavailable_health(&pid, "path candidate; bounded probe required"),
-                )
-            }
-            Some(Discovered::ProbeFailed(_)) => (
-                command,
-                unavailable_health(&pid, "PATH discovery probe failed"),
-            ),
-            Some(Discovered::UntrustedFile(_)) => (
-                command,
-                unavailable_health(&pid, "PATH file failed trust checks"),
-            ),
-            Some(Discovered::NotInstalled) | None => (
-                command.clone(),
-                unavailable_health(&pid, format!("{command} not found on PATH")),
-            ),
-            _ => (
-                command,
-                unavailable_health(&pid, "path candidate unavailable"),
-            ),
-        };
-
-        let launch = match protocol_kind {
-            ProtocolKind::Acp => LaunchStrategy::Acp {
-                command: launch_command,
-                args,
-                env: HashMap::new(),
-            },
-            ProtocolKind::NativeCli => LaunchStrategy::NativeCli {
-                command: launch_command,
-                args: Vec::new(),
-                env: HashMap::new(),
-            },
-        };
-
-        entries.push(ProviderCatalogEntry {
-            provider_id: pid,
-            display_name,
-            protocol_kind,
-            launch,
-            source: DiscoverySource::PathScan,
-            trust: TrustLevel::LocalPath,
-            capabilities,
-            health,
-        });
+        let discovered = verdicts
+            .get(entry.id.as_str())
+            .copied()
+            .unwrap_or(&Discovered::NotInstalled);
+        entries.push(build_path_entry(entry, pid, discovered, &hub));
     }
     Ok(entries)
+}
+
+fn build_path_entry(
+    entry: &Entry,
+    pid: ProviderId,
+    discovered: &Discovered,
+    hub: &AgentsHub,
+) -> ProviderCatalogEntry {
+    let (protocol_kind, args) = entry_protocol(entry);
+    let command = entry.command.clone().unwrap_or_else(|| entry.id.clone());
+    let display_name = entry
+        .display_name
+        .clone()
+        .unwrap_or_else(|| match protocol_kind {
+            ProtocolKind::Acp => format!("{command} (ACP)"),
+            ProtocolKind::NativeCli => format!("{command} (native CLI)"),
+        });
+    let adaptation = agents_hub::classify(entry, discovered, hub);
+    let mut capabilities = adaptation
+        .profile_bindings
+        .iter()
+        .find(|row| row.profile == SessionProfile::Agentic && row.driver.is_some())
+        .map_or_else(
+            || match (protocol_kind, pid.0.as_str()) {
+                (ProtocolKind::Acp, _) => CapabilityDescriptor::acp_full(),
+                (ProtocolKind::NativeCli, "dsh-native") => CapabilityDescriptor::dsh_limited(),
+                (ProtocolKind::NativeCli, _) => CapabilityDescriptor::native_cli_limited(),
+            },
+            CapabilityDescriptor::from_profile_binding_adaptation,
+        );
+    if pid.0 == "dsh-native" {
+        capabilities.cancellation = false;
+    }
+
+    let (launch_command, health) = match discovered {
+        Discovered::Verified(handle) => {
+            let resolved = hub.registry().resolve(handle).map_or_else(
+                |_| command.clone(),
+                |runtime| runtime.canonical.to_string_lossy().into_owned(),
+            );
+            (
+                resolved,
+                candidate_unavailable_health(&pid, "path candidate; bounded probe required"),
+            )
+        }
+        Discovered::ProbeFailed(_) => (
+            command,
+            unavailable_health(&pid, "PATH discovery probe failed"),
+        ),
+        Discovered::UntrustedFile(_) => (
+            command,
+            unavailable_health(&pid, "PATH file failed trust checks"),
+        ),
+        Discovered::NotInstalled => (
+            command.clone(),
+            unavailable_health(&pid, format!("{command} not found on PATH")),
+        ),
+        _ => (
+            command,
+            unavailable_health(&pid, "path candidate unavailable"),
+        ),
+    };
+
+    let launch = match protocol_kind {
+        ProtocolKind::Acp => LaunchStrategy::Acp {
+            command: launch_command,
+            args,
+            env: HashMap::new(),
+        },
+        ProtocolKind::NativeCli => LaunchStrategy::NativeCli {
+            command: launch_command,
+            args: Vec::new(),
+            env: HashMap::new(),
+        },
+    };
+
+    ProviderCatalogEntry {
+        provider_id: pid,
+        display_name,
+        protocol_kind,
+        launch,
+        source: DiscoverySource::PathScan,
+        trust: TrustLevel::LocalPath,
+        capabilities,
+        health,
+    }
 }
 
 /// Discover and admit the provider catalog with explicit environment, options
@@ -1085,6 +1126,136 @@ pub fn safe_refusal_message(refused: &Refused) -> String {
     .to_string()
 }
 
+/// Returns the attached `agents-hub` failure stage literal, or `fallback` when
+/// no stage was recorded on `refused`.
+#[must_use]
+pub fn refusal_stage_or<'a>(refused: &Refused, fallback: &'a str) -> &'a str {
+    refused.stage().map_or(fallback, |stage| stage.as_str())
+}
+
+/// Formats closed-set, secret-free diagnostic metadata from a `Refused` value.
+///
+/// Never includes `refused.message`, paths, environment values, prompts, or
+/// subprocess stderr.
+#[must_use]
+pub fn format_sanitized_diagnostic(refused: &Refused) -> String {
+    use std::fmt::Write;
+    let mut out = format!(
+        "code={}, recovery={}",
+        refused.code.as_str(),
+        refused.code.recovery_class().as_str()
+    );
+    if let Some(stage) = refused.stage() {
+        let _ = write!(out, ", stage={}", stage.as_str());
+    }
+    if let Some(exit_code) = refused.exit_code() {
+        let _ = write!(out, ", exit_code={exit_code}");
+    }
+    if let Some(protocol_code) = refused.protocol_code() {
+        let _ = write!(out, ", protocol_code={protocol_code}");
+    }
+    out
+}
+
+/// Combines the static safe refusal category with closed-set diagnostic fields.
+#[must_use]
+pub fn safe_refusal_message_with_diagnostic(refused: &Refused) -> String {
+    format!(
+        "{} ({})",
+        safe_refusal_message(refused),
+        format_sanitized_diagnostic(refused)
+    )
+}
+
+/// Joined discovery summary projected from `agents-hub`'s `RuntimeSummary`.
+#[derive(Debug, Clone)]
+pub struct HarnessDiscoverySummary {
+    /// Product provider ID mapped from the manifest entry ID.
+    pub provider_id: ProviderId,
+    /// Canonical manifest entry ID.
+    pub entry: String,
+    /// Human-readable harness display name.
+    pub display_name: Option<String>,
+    /// Official project homepage.
+    pub homepage: Option<String>,
+    /// Short login hint when installed.
+    pub login_hint: Option<String>,
+    /// Short installation hint when missing.
+    pub install_hint: Option<String>,
+    /// Sanitized discovery status verdict.
+    pub status: RuntimeStatus,
+    /// Observed host authentication status.
+    pub host_auth: HostAuthStatus,
+    /// Profiles supported by registered drivers for this entry.
+    pub supported_profiles: Vec<SessionProfile>,
+    /// Per-binding, per-profile adaptation rows.
+    pub profile_bindings: Vec<ProfileBindingAdaptation>,
+    /// Whether any binding supports persistent sessions.
+    pub supports_persist_session: bool,
+    /// Whether any binding supports `set_model` on an open session.
+    pub supports_set_model: bool,
+}
+
+/// Discover joined harness summaries through `AgentsHub::discover_summary`.
+///
+/// # Errors
+///
+/// Returns a sanitized `HostError::InternalHostError` when `agents-hub`
+/// refuses discovery.
+pub async fn discover_harness_summaries(
+    options: &DiscoveryOptions,
+) -> HostResult<Vec<HarnessDiscoverySummary>> {
+    let summaries = AgentsHub::new()
+        .discover_summary(options.clone())
+        .await
+        .map_err(|refused| HostError::InternalHostError {
+            message: safe_refusal_message(&refused),
+            source: Some(format_sanitized_diagnostic(&refused)),
+        })?;
+    Ok(summaries
+        .into_iter()
+        .map(|summary| {
+            let supports_persist_session = summary
+                .profile_bindings
+                .iter()
+                .any(|row| row.supports_persist_session);
+            let supports_set_model = summary
+                .profile_bindings
+                .iter()
+                .any(|row| row.supports_set_model);
+            HarnessDiscoverySummary {
+                provider_id: ProviderId::new(product_provider_id(&summary.entry)),
+                entry: summary.entry,
+                display_name: summary.display_name,
+                homepage: summary.homepage,
+                login_hint: summary.login_hint,
+                install_hint: summary.install_hint,
+                status: summary.status,
+                host_auth: summary.host_auth,
+                supported_profiles: summary.adaptation.supported_profiles,
+                profile_bindings: summary.profile_bindings,
+                supports_persist_session,
+                supports_set_model,
+            }
+        })
+        .collect())
+}
+
+/// Resolve the manifest `login_hint` (when installed) or `install_hint` (when
+/// missing) for either a raw manifest entry ID or a mapped product provider ID.
+#[must_use]
+pub fn harness_entry_hint(entry_id: &str, installed: bool) -> Option<String> {
+    let manifest = Discovery::builtin_manifest().ok()?;
+    let entry = manifest.entries.iter().find(|candidate| {
+        candidate.id == entry_id || product_provider_id(&candidate.id) == entry_id
+    })?;
+    if installed {
+        entry.login_hint.clone()
+    } else {
+        entry.install_hint.clone()
+    }
+}
+
 /// Map one probe outcome to retained provider health.
 ///
 /// A successful handshake whose observed host authentication is unavailable is
@@ -1109,12 +1280,24 @@ pub fn health_from_probe_result(
             latency_ms: Some(latency_ms),
             message: Some("initialize handshake succeeded".to_string()),
         },
-        Err(refused) => ProviderHealth {
-            provider_id: provider_id.clone(),
-            available: false,
-            latency_ms: None,
-            message: Some(safe_refusal_message(refused)),
-        },
+        Err(refused) => {
+            tracing::warn!(
+                target: "nexus_core::host::probe",
+                provider_id = %provider_id.0,
+                refusal_code = refused.code.as_str(),
+                recovery_class = refused.code.recovery_class().as_str(),
+                stage = refused.stage().as_ref().map(FailureStage::as_str),
+                exit_code = refused.exit_code(),
+                protocol_code = refused.protocol_code(),
+                "provider readiness probe refused"
+            );
+            ProviderHealth {
+                provider_id: provider_id.clone(),
+                available: false,
+                latency_ms: None,
+                message: Some(safe_refusal_message(refused)),
+            }
+        }
     }
 }
 
@@ -1190,20 +1373,39 @@ pub fn safe_provider_message(error: &HostError) -> String {
     }
 }
 
+fn is_launch_stage(stage: &str) -> bool {
+    matches!(
+        stage,
+        "launch"
+            | "initialize"
+            | "session"
+            | "discovery"
+            | "trust"
+            | "spawn"
+            | "startup"
+            | "session_new"
+            | "auth_check"
+            | "prelude_seal"
+    )
+}
+
 /// Whether a session launch failure should invalidate provider readiness.
 ///
-/// Launch/initialize/session failures invalidate; a prompt-content timeout
-/// after initialization does not.
+/// Launch/initialize/session failures invalidate; a prompt-content timeout or
+/// post-launch protocol/internal error does not.
 #[must_use]
 pub fn is_launch_class_failure(error: &HostError) -> bool {
     match error {
         HostError::LaunchFailed { .. }
         | HostError::CleanupUnconfirmed { .. }
         | HostError::ProviderUnavailable { .. } => true,
-        HostError::OperationTimeout { stage, .. } => {
-            matches!(stage.as_str(), "launch" | "initialize" | "session")
-        }
-        _ => false,
+        HostError::OperationTimeout { .. }
+        | HostError::ProviderProtocolError { .. }
+        | HostError::InternalHostError { .. } => error.failure_stage().is_some_and(is_launch_stage),
+        HostError::CapabilityUnsupported { .. }
+        | HostError::PolicyDenied { .. }
+        | HostError::OwnerWorkspaceMismatch { .. }
+        | HostError::OperationCancelled { .. } => false,
     }
 }
 
@@ -2604,5 +2806,358 @@ enabled = true
             published[0].provider_id.0, "cached-c",
             "a background refresh publishes its entries into memory"
         );
+    }
+
+    #[test]
+    fn sanitized_diagnostic_formats_closed_fields_without_secret_echo() {
+        let secret = "SUPER_SECRET_RAW_REFUSAL_TEXT_123";
+        let refused = Refused::new(Refusal::SpawnFailed, secret).with_diagnostic(
+            agents_hub::DiagnosticContext::new(FailureStage::Spawn)
+                .with_exit_code(127)
+                .with_protocol_code(-32001),
+        );
+        let diagnostic = format_sanitized_diagnostic(&refused);
+        assert_eq!(
+            diagnostic,
+            "code=SPAWN_FAILED, recovery=retry, stage=spawn, exit_code=127, protocol_code=-32001"
+        );
+        assert!(!diagnostic.contains(secret));
+        let combined = safe_refusal_message_with_diagnostic(&refused);
+        assert!(combined.starts_with("launch failed ("));
+        assert!(!combined.contains(secret));
+        assert_eq!(refusal_stage_or(&refused, "fallback"), "spawn");
+
+        let unstaged = Refused::new(Refusal::Timeout, secret);
+        assert_eq!(refusal_stage_or(&unstaged, "prompt"), "prompt");
+        assert_eq!(
+            format_sanitized_diagnostic(&unstaged),
+            "code=TIMEOUT, recovery=retry"
+        );
+    }
+
+    #[test]
+    fn launch_class_failure_accepts_legacy_and_failure_stage_values() {
+        for stage in [
+            "launch",
+            "initialize",
+            "session",
+            "discovery",
+            "trust",
+            "spawn",
+            "startup",
+            "session_new",
+            "auth_check",
+            "prelude_seal",
+        ] {
+            assert!(
+                is_launch_class_failure(&HostError::timeout(stage, "timed out")),
+                "stage {stage} must be launch-class"
+            );
+        }
+        for stage in [
+            "prompt",
+            "prompt_dispatch",
+            "stream",
+            "approval",
+            "cancel",
+            "reclaim",
+            "catalog",
+        ] {
+            assert!(
+                !is_launch_class_failure(&HostError::timeout(stage, "timed out")),
+                "stage {stage} must not be launch-class"
+            );
+        }
+    }
+
+    #[test]
+    fn launch_class_failure_classifies_protocol_and_non_launch_errors_by_stage() {
+        let ready_health = || ProviderHealth {
+            provider_id: ProviderId::new("mock"),
+            available: true,
+            latency_ms: Some(12),
+            message: Some("initialize handshake succeeded".to_string()),
+        };
+
+        for stage in [
+            "initialize",
+            "session_new",
+            "spawn",
+            "startup",
+            "auth_check",
+        ] {
+            let err = HostError::protocol_error(
+                "protocol failure",
+                Some(format!(
+                    "code=protocol_error, recovery=retryable, stage={stage}"
+                )),
+            );
+            assert!(
+                is_launch_class_failure(&err),
+                "protocol error at stage {stage} must be launch-class"
+            );
+            let mut health = ready_health();
+            assert!(
+                invalidate_health(&mut health, &err),
+                "protocol error at stage {stage} must invalidate health"
+            );
+            assert!(!health.available);
+        }
+
+        for stage in [
+            "prompt_dispatch",
+            "stream",
+            "approval",
+            "cancel",
+            "reclaim",
+            "catalog",
+        ] {
+            let err = HostError::protocol_error(
+                "protocol failure",
+                Some(format!(
+                    "code=protocol_error, recovery=retryable, stage={stage}"
+                )),
+            );
+            assert!(
+                !is_launch_class_failure(&err),
+                "protocol error at stage {stage} must not be launch-class"
+            );
+            let mut health = ready_health();
+            assert!(
+                !invalidate_health(&mut health, &err),
+                "protocol error at stage {stage} must not invalidate health"
+            );
+            assert!(health.available);
+        }
+
+        let unstaged = HostError::protocol_error("protocol failure", None);
+        assert!(!is_launch_class_failure(&unstaged));
+        let mut health = ready_health();
+        assert!(!invalidate_health(&mut health, &unstaged));
+        assert!(health.available);
+
+        for err in [
+            HostError::policy_denied("policy denied (code=policy_denied, stage=session_new)"),
+            HostError::capability_unsupported(
+                ProviderId::new("mock"),
+                "streaming",
+                "unsupported (code=unsupported, stage=session_new)",
+            ),
+            HostError::cancelled("cancelled (code=cancelled, stage=session_new)"),
+        ] {
+            assert!(
+                !is_launch_class_failure(&err),
+                "non-launch error variant must not be launch-class: {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn discover_harness_summaries_reports_new_drivers_and_capability_honesty() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        write_executable(&bin.join("omp"), "stub\n");
+        write_executable(&bin.join("pi"), "stub\n");
+
+        let options = DiscoveryOptions::new().with_extra_dirs(vec![bin.clone()]);
+        let summaries = discover_harness_summaries(&options)
+            .await
+            .expect("summaries");
+        let by_entry = |id: &str| {
+            summaries
+                .iter()
+                .find(|row| row.entry == id)
+                .unwrap_or_else(|| panic!("missing summary for {id}"))
+        };
+
+        let omp = by_entry("omp");
+        assert_eq!(omp.display_name.as_deref(), Some("oh-my-pi"));
+        assert!(omp.supported_profiles.contains(&SessionProfile::Agentic));
+        assert!(omp
+            .supported_profiles
+            .contains(&SessionProfile::PureReasoning));
+        assert!(omp
+            .supported_profiles
+            .contains(&SessionProfile::StructuredShot));
+        assert!(omp
+            .profile_bindings
+            .iter()
+            .any(|row| { row.driver == Some(agents_hub::DriverId::OmpRpc) }));
+        assert!(omp
+            .profile_bindings
+            .iter()
+            .any(|row| { row.driver == Some(agents_hub::DriverId::OmpStructuredShot) }));
+        assert!(omp.supports_set_model);
+        assert!(!omp.supports_persist_session);
+
+        let pi = by_entry("pi");
+        assert_eq!(pi.display_name.as_deref(), Some("Pi Coding Agent"));
+        assert!(pi
+            .profile_bindings
+            .iter()
+            .any(|row| { row.driver == Some(agents_hub::DriverId::PiRpc) }));
+        assert!(pi.supports_set_model);
+        assert!(pi.supports_persist_session);
+
+        let codex = by_entry("codex");
+        assert_eq!(codex.provider_id.0, "codex-native");
+        assert!(codex.supports_set_model);
+        assert!(!codex.supports_persist_session);
+
+        let claude = by_entry("claude");
+        assert_eq!(claude.provider_id.0, "claude-native");
+        assert!(!claude.supports_set_model);
+        assert!(!claude.supports_persist_session);
+
+        // `dsh` has both native_sdk (dsh) and acp bindings; check the native row specifically.
+        let dsh = by_entry("dsh");
+        assert_eq!(dsh.provider_id.0, "dsh-native");
+        let dsh_native = dsh
+            .profile_bindings
+            .iter()
+            .find(|row| row.driver == Some(agents_hub::DriverId::Dsh))
+            .expect("dsh native binding");
+        assert!(!dsh_native.supports_set_model);
+        assert!(!dsh_native.supports_persist_session);
+
+        // Verify hints resolve by both raw manifest entry id and product provider id.
+        assert_eq!(
+            harness_entry_hint("claude", true),
+            harness_entry_hint("claude-native", true)
+        );
+        assert!(harness_entry_hint("claude-native", true).is_some());
+        assert!(harness_entry_hint("claude-native", false).is_some());
+        assert!(harness_entry_hint("pi", false).is_some());
+        assert!(harness_entry_hint("nonexistent-harness-id", false).is_none());
+
+        // Verify discover_path_entries reflects honest set_model & dsh cancellation=false.
+        let env = isolated_probe_env(tmp.path(), &[bin]);
+        let path_entries = discover_path_entries(
+            &AgentHostConfig::default(),
+            &[],
+            &env,
+            &DiscoveryOptions::new(),
+        )
+        .await
+        .expect("path entries");
+        let path_by_id = |id: &str| {
+            path_entries
+                .iter()
+                .find(|entry| entry.provider_id.0 == id)
+                .unwrap_or_else(|| panic!("missing path entry {id}"))
+        };
+        assert!(path_by_id("codex-native").capabilities.set_model);
+        assert!(path_by_id("pi").capabilities.set_model);
+        assert!(path_by_id("omp").capabilities.set_model);
+        assert!(!path_by_id("claude-native").capabilities.set_model);
+        assert!(!path_by_id("dsh-native").capabilities.set_model);
+        assert!(!path_by_id("dsh-native").capabilities.cancellation);
+        assert_eq!(path_by_id("omp").display_name, "oh-my-pi");
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn agents_hub_tracing_emits_closed_set_events_without_secret_echo() {
+        use std::sync::{Arc, Mutex};
+
+        type CapturedDiscoveryEvents = Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>;
+
+        struct EventCapture {
+            events: CapturedDiscoveryEvents,
+        }
+
+        struct Visitor(Vec<(String, String)>);
+
+        impl tracing::field::Visit for Visitor {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.0.push((field.name().to_owned(), value.to_owned()));
+            }
+            fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+                self.0.push((field.name().to_owned(), value.to_string()));
+            }
+            fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+                self.0.push((field.name().to_owned(), value.to_string()));
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push((field.name().to_owned(), format!("{value:?}")));
+            }
+        }
+
+        impl tracing::Subscriber for EventCapture {
+            fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {
+            }
+            fn event(&self, event: &tracing::Event<'_>) {
+                let mut visitor = Visitor(Vec::new());
+                event.record(&mut visitor);
+                self.events
+                    .lock()
+                    .expect("lock")
+                    .push((event.metadata().target().to_owned(), visitor.0));
+            }
+            fn enter(&self, _span: &tracing::span::Id) {}
+            fn exit(&self, _span: &tracing::span::Id) {}
+        }
+
+        let secret = "SECRET_PROMPT_SENTINEL_DISCOVER_772";
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = EventCapture {
+            events: Arc::clone(&events),
+        };
+        let dispatch = tracing::Dispatch::new(subscriber);
+        // Keep two live Dispatches so tracing-core does not take the
+        // `has_just_one` path where another thread's NoSubscriber caches
+        // `Interest::never()`.
+        let _multi_dispatch_guard = tracing::Dispatch::new(EventCapture {
+            events: Arc::new(Mutex::new(Vec::new())),
+        });
+        let _guard = tracing::dispatcher::set_default(&dispatch);
+        tracing::callsite::rebuild_interest_cache();
+
+        let _ = discover_harness_summaries(&DiscoveryOptions::new())
+            .await
+            .expect("discover summaries");
+        let _ = health_from_probe_result(
+            &ProviderId::new("mock"),
+            &Err(Refused::new(Refusal::ProbeFailed, secret).with_diagnostic(
+                agents_hub::DiagnosticContext::new(FailureStage::Initialize).with_exit_code(7),
+            )),
+            5,
+        );
+
+        let captured = events.lock().expect("lock");
+        assert!(
+            captured.iter().any(|(target, fields)| {
+                target == "agents_hub"
+                    && fields
+                        .iter()
+                        .any(|(key, value)| key == "operation" && value == "discover")
+            }),
+            "expected closed-set agents_hub discover event: {captured:?}"
+        );
+        assert!(
+            captured.iter().any(|(target, fields)| {
+                target == "nexus_core::host::probe"
+                    && fields
+                        .iter()
+                        .any(|(key, value)| key == "refusal_code" && value == "PROBE_FAILED")
+            }),
+            "expected sanitized probe refusal event"
+        );
+        for (_, fields) in captured.iter() {
+            for (_, value) in fields {
+                assert!(
+                    !value.contains(secret),
+                    "tracing leaked secret sentinel: {value}"
+                );
+            }
+        }
     }
 }

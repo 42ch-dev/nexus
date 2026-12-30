@@ -1,25 +1,39 @@
 //! ACP Command — ACP capability plane management.
 //!
 //! Implements the `nexus42 acp` top-level command group with subcommands:
-//! - `probe` — Verify ACP connectivity (registry or agent handshake)
+//! - `doctor` — Diagnose local agent harnesses via `agents-hub`
+//! - `probe` — Verify ACP connectivity (registry or `agents-hub` handshake)
 //! - `registry list` — List available agents from the ACP registry
 //! - `registry inspect` — Show details for a specific agent
 //! - `agent use` — Set default agent for the workspace (persisted to TOML)
-//! - `agent list` — List available agents (alias for registry list)
+//! - `agent list` — List available agents (plus local harness summary in table mode)
+//! - `run` — Run an ACP agent via `agents-hub` with fail-closed deny-all approvals
 //!
 //! # Architecture
 //!
 //! ```text
 //! AcpCommand ──► acp::run()
 //!     │
-//!     ├─► probe         ──► RegistryClient / spawn_agent
+//!     ├─► doctor            ──► AgentsHub::doctor()
+//!     ├─► probe             ──► RegistryClient / AgentsHub::probe_for()
 //!     ├─► Registry(List)    ──► RegistryClient::get_registry()
 //!     ├─► Registry(Inspect) ──► RegistryClient::get_registry() + find_agent()
 //!     ├─► Agent(Use)        ──► write acp-default-agent.toml
-//!     └─► Agent(List)       ──► RegistryClient::get_registry()
+//!     ├─► Agent(List)       ──► RegistryClient::get_registry() + discover_summary()
+//!     └─► run               ──► AgentsHub::open_session() + turn() + ReclaimProof
 //! ```
 //!
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use agents_hub::{
+    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup,
+    ClientInfo, DiscoveryOptions, DoctorEntry, DoctorOptions, DoctorReport, FrameSink,
+    PermissionMode, ProbeEnv, ReclaimProof, Refusal, Refused, RuntimeHandle, RuntimeStatus,
+    RuntimeSummary, SessionOptions, SessionProfile, TreeExit, TurnFrame, TurnOutcome, TurnRequest,
+};
 
 use crate::config::CliConfig;
 use crate::errors::Result;
@@ -438,6 +452,22 @@ pub enum AgentSubcommand {
 
 #[derive(Debug, Subcommand)]
 pub enum AcpCommand {
+    /// Diagnose local agent harnesses (sanitized discovery, trust, hints & optional handshake probe)
+    Doctor {
+        /// Output sanitized machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+        /// Filter diagnosis to a single harness id, alias, or command
+        #[arg(long)]
+        agent: Option<String>,
+        /// Run a prompt-free handshake probe for verified harnesses
+        #[arg(long)]
+        probe: bool,
+        /// Use login-shell PATH enrichment during discovery
+        #[arg(long)]
+        login_shell: bool,
+    },
+
     /// Verify ACP connectivity (registry or agent handshake)
     Probe {
         /// Probe registry connectivity (default when no --agent is given)
@@ -484,6 +514,12 @@ pub enum AcpCommand {
 /// - Agent lookup fails
 pub async fn run(cmd: AcpCommand, config: &CliConfig) -> Result<()> {
     match cmd {
+        AcpCommand::Doctor {
+            json,
+            agent,
+            probe,
+            login_shell,
+        } => cmd_doctor(json, agent, probe, login_shell).await,
         AcpCommand::Probe { registry, agent } => cmd_probe(registry, agent).await,
         AcpCommand::Registry { command } => match command {
             RegistryCommand::List { format } => cmd_registry_list(&format).await,
@@ -493,6 +529,11 @@ pub async fn run(cmd: AcpCommand, config: &CliConfig) -> Result<()> {
             AgentSubcommand::Use { agent_ref } => cmd_agent_use(&agent_ref, config),
             AgentSubcommand::List { format } => {
                 let result = cmd_registry_list(&format).await;
+                if result.is_ok()
+                    && matches!(format.parse::<OutputFormat>(), Ok(OutputFormat::Table))
+                {
+                    print_local_harnesses_summary().await;
+                }
                 if let Some(default) = default_agent_ref(config) {
                     println!("\nDefault agent: {default}");
                 }
@@ -508,56 +549,260 @@ pub async fn run(cmd: AcpCommand, config: &CliConfig) -> Result<()> {
     }
 }
 
+/// Normalize a registry agent id into a valid `agents-hub` custom ACP spec id
+/// that never collides with built-in manifest ids, commands, or aliases.
+fn cli_acp_spec_id(raw_id: &str) -> String {
+    const PREFIX: &str = "nexus-cli-acp-";
+    const MAX_LEN: usize = 64;
+
+    let mut id = String::with_capacity(PREFIX.len() + raw_id.len().min(MAX_LEN - PREFIX.len()));
+    id.push_str(PREFIX);
+    for ch in raw_id.chars() {
+        if id.len() >= MAX_LEN {
+            break;
+        }
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '-' || lower == '_' {
+            id.push(lower);
+        } else {
+            id.push('-');
+        }
+    }
+    let trimmed = id.trim_end_matches(['-', '_']).to_string();
+    if trimmed.len() <= PREFIX.trim_end_matches('-').len() {
+        format!("{PREFIX}agent")
+    } else {
+        trimmed
+    }
+}
+
+/// Fail-closed approval handler for CLI ACP sessions: denies every request.
+struct CliFailClosedApprovalHandler;
+
+impl ApprovalHandler for CliFailClosedApprovalHandler {
+    fn approve<'life0, 'async_trait>(
+        &'life0 self,
+        _request: ApprovalRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::result::Result<ApprovalDecision, Refused>>
+                + Send
+                + 'async_trait,
+        >,
+    >
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(ApprovalDecision::DenyOnce) })
+    }
+}
+
+const fn cli_reclaim_confirmed(proof: &ReclaimProof) -> bool {
+    let tree_gone = matches!(&proof.tree_exit, TreeExit::Gone | TreeExit::ZombiesOnly);
+    match &proof.cleanup {
+        Cleanup::Done { .. } => tree_gone,
+        Cleanup::NotNeeded => proof.pgid.is_none() && matches!(&proof.tree_exit, TreeExit::Gone),
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn enable_cli_child_subreaper() {
+    if let Err(err) = agents_hub::enable_child_subreaper() {
+        tracing::warn!(
+            target: "nexus42::acp",
+            refusal_code = err.code.as_str(),
+            recovery_class = err.code.recovery_class().as_str(),
+            failure_stage = err.stage().map(|stage| stage.as_str()),
+            "child subreaper setup refused; continuing without subreaper"
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::missing_const_for_fn)] // Linux implementation performs a syscall.
+fn enable_cli_child_subreaper() {}
+
+/// Format only closed-set refusal fields (never raw `refused.message`, paths, or secrets).
+fn format_sanitized_refusal(refused: &Refused) -> String {
+    let mut parts = vec![
+        format!("code={}", refused.code.as_str()),
+        format!("recovery={}", refused.code.recovery_class().as_str()),
+    ];
+    if let Some(stage) = refused.stage() {
+        parts.push(format!("stage={}", stage.as_str()));
+    }
+    if let Some(exit_code) = refused.exit_code() {
+        parts.push(format!("exit_code={exit_code}"));
+    }
+    if let Some(protocol_code) = refused.protocol_code() {
+        parts.push(format!("protocol_code={protocol_code}"));
+    }
+    parts.join(", ")
+}
+
+async fn cmd_doctor(
+    json: bool,
+    agent: Option<String>,
+    probe: bool,
+    login_shell: bool,
+) -> Result<()> {
+    if probe {
+        enable_cli_child_subreaper();
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let hub = AgentsHub::new().with_cwd(cwd);
+    let options = DoctorOptions::new()
+        .with_probe(probe)
+        .with_entry(agent)
+        .with_discovery(DiscoveryOptions::new().with_login_shell(login_shell));
+    let output = run_doctor_with_hub(&hub, options, json).await?;
+    println!("{output}");
+    Ok(())
+}
+
+async fn run_doctor_with_hub(
+    hub: &AgentsHub,
+    options: DoctorOptions,
+    json: bool,
+) -> Result<String> {
+    let report = hub.doctor(options).await.map_err(|err| {
+        crate::errors::CliError::Other(format!(
+            "harness diagnosis failed ({})",
+            format_sanitized_refusal(&err)
+        ))
+    })?;
+    if json {
+        Ok(serde_json::to_string_pretty(&report)?)
+    } else {
+        Ok(render_doctor_table(&report))
+    }
+}
+
+fn doctor_hint_cell(entry: &DoctorEntry) -> String {
+    use std::fmt::Write as _;
+
+    let mut hint = entry
+        .fix_hint
+        .as_deref()
+        .or(entry.install_hint.as_deref())
+        .or(entry.login_hint.as_deref())
+        .unwrap_or("-")
+        .to_string();
+    if let Some(homepage) = entry.homepage.as_deref().filter(|s| !s.is_empty()) {
+        let _ = write!(hint, " ({homepage})");
+    }
+    if let Some(latency_ms) = entry.probe_latency_ms {
+        let _ = write!(hint, " [probe={latency_ms}ms");
+        if let Some(stage) = entry.probe_failure_stage {
+            let _ = write!(hint, " stage={}", stage.as_str());
+        }
+        if let Some(refusal) = entry.probe_refusal {
+            let _ = write!(hint, " refusal={}", refusal.as_str());
+        }
+        hint.push(']');
+    }
+    hint
+}
+
+fn render_doctor_table(report: &DoctorReport) -> String {
+    const HEADERS: [&str; 5] = ["ENTRY", "NAME", "STATUS", "AUTH", "HINT"];
+    let mut rows: Vec<[String; 5]> = Vec::with_capacity(report.entries.len() + 1);
+    rows.push(HEADERS.map(str::to_owned));
+    for entry in &report.entries {
+        let name = entry
+            .display_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&entry.entry)
+            .to_owned();
+        let auth = entry.probe_host_auth.unwrap_or(entry.host_auth).as_str();
+        rows.push([
+            entry.entry.clone(),
+            name,
+            entry.status.as_str().to_owned(),
+            auth.to_owned(),
+            doctor_hint_cell(entry),
+        ]);
+    }
+    render_aligned_table(&rows)
+}
+
+async fn print_local_harnesses_summary() {
+    let hub = AgentsHub::new();
+    let Ok(summaries) = hub.discover_summary(DiscoveryOptions::new()).await else {
+        return;
+    };
+    if summaries.is_empty() {
+        return;
+    }
+    println!("\nLocal harnesses (agents-hub):");
+    println!("{}", render_local_harnesses_table(&summaries));
+}
+
+fn render_local_harnesses_table(summaries: &[RuntimeSummary]) -> String {
+    const HEADERS: [&str; 4] = ["ENTRY", "NAME", "STATUS", "HINT"];
+    let mut rows: Vec<[String; 4]> = Vec::with_capacity(summaries.len() + 1);
+    rows.push(HEADERS.map(str::to_owned));
+    for summary in summaries {
+        let name = summary
+            .display_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&summary.entry)
+            .to_owned();
+        let hint = if summary.status == RuntimeStatus::Verified {
+            summary
+                .login_hint
+                .as_deref()
+                .or(summary.install_hint.as_deref())
+        } else {
+            summary
+                .install_hint
+                .as_deref()
+                .or(summary.login_hint.as_deref())
+        }
+        .unwrap_or("-")
+        .to_owned();
+        rows.push([
+            summary.entry.clone(),
+            name,
+            summary.status.as_str().to_owned(),
+            hint,
+        ]);
+    }
+    render_aligned_table(&rows)
+}
+
+fn render_aligned_table<const N: usize>(rows: &[[String; N]]) -> String {
+    let mut widths = [0usize; N];
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for (row_idx, row) in rows.iter().enumerate() {
+        if row_idx > 0 {
+            out.push('\n');
+        }
+        for (col_idx, cell) in row.iter().enumerate() {
+            out.push_str(cell);
+            if col_idx + 1 < N {
+                let pad = widths[col_idx] - cell.chars().count() + 2;
+                out.push_str(&" ".repeat(pad));
+            }
+        }
+    }
+    out
+}
+
 /// Fetch the ACP registry for the `system doctor` reachability check.
 pub(crate) async fn registry_probe() -> std::result::Result<(String, usize), String> {
     let client = RegistryClient::new().map_err(|e| e.to_string())?;
     let registry = client.get_registry().await.map_err(|e| e.to_string())?;
     Ok((registry.version, registry.agents.len()))
-}
-
-/// Spawn an ACP agent subprocess with piped stdio and inherited stderr.
-fn spawn_agent(
-    program: &str,
-    args: &[&str],
-    cwd: &std::path::Path,
-    env: &[(&str, &str)],
-) -> Result<(
-    tokio::process::Child,
-    tokio::process::ChildStdin,
-    tokio::process::ChildStdout,
-)> {
-    use std::process::Stdio;
-
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    {
-        cmd.process_group(0);
-    }
-    for (key, value) in env {
-        cmd.env(key, value);
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            crate::errors::CliError::Other(format!(
-                "required executable not found on PATH: {program}"
-            ))
-        } else {
-            crate::errors::CliError::Other(format!("failed to connect to agent: {e}"))
-        }
-    })?;
-    let stdin = child.stdin.take().ok_or_else(|| {
-        crate::errors::CliError::Other("agent stdin pipe was not configured".to_string())
-    })?;
-    let stdout = child.stdout.take().ok_or_else(|| {
-        crate::errors::CliError::Other("agent stdout pipe was not configured".to_string())
-    })?;
-    Ok((child, stdin, stdout))
 }
 
 pub(super) async fn cmd_probe(_registry_flag: bool, agent: Option<String>) -> Result<()> {
@@ -599,7 +844,7 @@ async fn probe_registry() -> Result<()> {
     Ok(())
 }
 
-/// Probe a specific agent's ACP handshake.
+/// Probe a specific agent's ACP handshake via `agents-hub`.
 async fn probe_agent(agent_ref: &str) -> Result<()> {
     let client = RegistryClient::new()?;
     let registry = client.get_registry().await?;
@@ -610,62 +855,87 @@ async fn probe_agent(agent_ref: &str) -> Result<()> {
         ))
     })?;
 
+    enable_cli_child_subreaper();
+
     let work_dir = std::env::current_dir().unwrap_or_default();
+    let canonical_work_dir = std::fs::canonicalize(&work_dir).map_err(|e| {
+        crate::errors::CliError::Other(format!("failed to resolve working directory: {e}"))
+    })?;
     let (program, args) = resolve_launch_command(agent)?;
 
     eprintln!("Probing agent: {} ({})...", agent.name, agent.id);
 
-    let start = std::time::Instant::now();
+    let hub = AgentsHub::new().with_cwd(&canonical_work_dir);
+    let spec = AcpAgentSpec::new(cli_acp_spec_id(&agent.id), program)
+        .with_argv(args)
+        .with_client_info(Some(ClientInfo::new("nexus42", env!("CARGO_PKG_VERSION"))));
+    let handle = hub
+        .register_acp_agent(spec, &ProbeEnv::current())
+        .await
+        .map_err(|err| {
+            crate::errors::CliError::Other(format!(
+                "agent registration refused ({})",
+                format_sanitized_refusal(&err)
+            ))
+        })?;
 
-    let arg_refs: Vec<&str> = args.iter().map(std::string::String::as_str).collect();
-    let (child, _stdin, _stdout) = spawn_agent(&program, &arg_refs, &work_dir, &[])?;
+    let probe_result = tokio::time::timeout(
+        Duration::from_secs(15),
+        hub.probe_for(&handle, SessionProfile::Agentic),
+    )
+    .await;
 
-    let spawn_elapsed = start.elapsed();
+    handle_probe_result(agent, probe_result, &mut std::io::stdout())
+}
 
-    let mut child = child;
-
-    let startup_result =
-        tokio::time::timeout(std::time::Duration::from_secs(3), child.wait()).await;
-
-    let elapsed = start.elapsed();
-    let latency_ms = elapsed.as_millis();
-
-    match startup_result {
-        Ok(Ok(status)) => {
-            if status.success() {
-                println!("✓ Agent probe: process started and exited cleanly");
-                println!("  Agent: {} v{}", agent.id, agent.version);
-                println!("  Distribution: {}", agent.distribution.source_kind());
-                println!("  Spawn time: {}ms", spawn_elapsed.as_millis());
-                println!("  Total time: {latency_ms}ms");
-                println!("  Note: Agent exited before ACP handshake could complete.");
-            } else {
-                println!("✗ Agent probe: process crashed during startup");
-                println!("  Agent: {} v{}", agent.id, agent.version);
-                println!("  Exit code: {:?}", status.code());
-                println!("  Distribution: {}", agent.distribution.source_kind());
-            }
+fn handle_probe_result(
+    agent: &AgentEntry,
+    probe_result: std::result::Result<
+        std::result::Result<agents_hub::ProbeReport, Refused>,
+        tokio::time::error::Elapsed,
+    >,
+    stdout: &mut dyn Write,
+) -> Result<()> {
+    match probe_result {
+        Ok(Ok(report)) => {
+            let _ = writeln!(stdout, "✓ Agent probe successful");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
+            let _ = writeln!(stdout, "  Distribution: {}", describe_distribution(agent));
+            let _ = writeln!(stdout, "  Host auth: {}", report.host_auth.as_str());
+            let _ = writeln!(
+                stdout,
+                "  Capabilities: streaming={}, cancel={}, permission_policy={}, mcp_injection={}, resume={}",
+                report.negotiated.streaming,
+                report.negotiated.cancel,
+                report.negotiated.permission_policy,
+                report.negotiated.mcp_injection,
+                report.negotiated.resume
+            );
+            let _ = writeln!(stdout, "  Latency: {}ms", report.handshake.as_millis());
+            Ok(())
+        }
+        Ok(Err(err)) => {
+            let diag = format_sanitized_refusal(&err);
+            let _ = writeln!(stdout, "✗ Agent probe failed");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
+            let _ = writeln!(
+                stdout,
+                "  Distribution: {}",
+                agent.distribution.source_kind()
+            );
+            let _ = writeln!(stdout, "  Diagnostic: {diag}");
+            Err(crate::errors::CliError::Other(format!(
+                "agent probe failed ({diag})"
+            )))
         }
         Err(_) => {
-            if let Err(e) = child.kill().await {
-                eprintln!("  Warning: failed to kill agent process: {e}");
-            }
-            let _ = child.wait().await;
-
-            println!("✓ Agent probe successful");
-            println!("  Agent: {} v{}", agent.id, agent.version);
-            println!("  Distribution: {}", describe_distribution(agent));
-            println!("  ACP initialize: OK (process alive)");
-            println!("  Latency: {latency_ms}ms (includes spawn time)");
-        }
-        Ok(Err(e)) => {
-            println!("✗ Agent probe: error waiting for process");
-            println!("  Agent: {} v{}", agent.id, agent.version);
-            println!("  Error: {e}");
+            let _ = writeln!(stdout, "✗ Agent probe timed out after 15s");
+            let _ = writeln!(stdout, "  Agent: {} v{}", agent.id, agent.version);
+            Err(crate::errors::CliError::Other(
+                "agent probe timed out after 15s".to_string(),
+            ))
         }
     }
-
-    Ok(())
 }
 
 pub(super) async fn cmd_registry_list(format_str: &str) -> Result<()> {
@@ -1117,188 +1387,289 @@ async fn cmd_run_inner(
         ))
     })?;
 
+    enable_cli_child_subreaper();
+
     let work_dir = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let canonical_work_dir = std::fs::canonicalize(&work_dir).map_err(|e| {
+        crate::errors::CliError::Other(format!("failed to resolve working directory: {e}"))
+    })?;
 
     let (program, args) = resolve_launch_command(agent)?;
 
     eprintln!("Starting {} {}...", agent.name, agent.version);
-    eprintln!("  Command: {} {}", program, args.join(" "));
 
-    let env_pairs = [("NEXUS_RUN_ID", run_id.0.as_str())];
-    let arg_refs: Vec<&str> = args.iter().map(std::string::String::as_str).collect();
-    let (child, _stdin, _stdout) = spawn_agent(&program, &arg_refs, &work_dir, &env_pairs)?;
+    let hub = AgentsHub::new().with_cwd(&canonical_work_dir);
+    let spec = AcpAgentSpec::new(cli_acp_spec_id(&agent.id), program)
+        .with_argv(args)
+        .with_client_info(Some(ClientInfo::new("nexus42", env!("CARGO_PKG_VERSION"))));
+    let handle = hub
+        .register_acp_agent(spec, &ProbeEnv::current())
+        .await
+        .map_err(|err| {
+            crate::errors::CliError::Other(format!(
+                "agent registration refused ({})",
+                format_sanitized_refusal(&err)
+            ))
+        })?;
 
-    let mut child = child;
-    let cancel_tx = setup_cancel_handler(agent.id.clone());
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    run_acp_session_with_hub(
+        &hub,
+        &handle,
+        &canonical_work_dir,
+        &run_id.0,
+        message,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await
+}
 
-    let result = if let Some(msg) = message {
-        eprintln!("  Mode: single-shot");
-        eprintln!();
-        eprintln!("Message: {msg}");
-        eprintln!();
+struct CliFrameSink<'a> {
+    stdout: &'a mut (dyn Write + Send),
+    stderr: &'a mut (dyn Write + Send),
+}
 
-        // wait_for_agent_exit already calls child.wait(), so we do NOT
-        // call it again — single-shot mode handles its own exit reporting.
-        let wait_result = wait_for_agent_exit(&mut child, &agent.id).await;
-
-        let _ = cancel_tx.send(());
-
-        return match wait_result {
-            Ok(()) => {
-                eprintln!("Agent exited successfully.");
-                Ok(())
+impl FrameSink for CliFrameSink<'_> {
+    fn push(&mut self, frame: TurnFrame) -> std::result::Result<(), Refused> {
+        match frame {
+            TurnFrame::Text { delta } => {
+                write!(self.stdout, "{delta}")
+                    .and_then(|()| self.stdout.flush())
+                    .map_err(|_| Refused::new(Refusal::Internal, "stdout write failed"))?;
             }
-            Err(e) => {
-                if child.id().is_some() {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                }
-                Err(crate::errors::CliError::Other(e))
+            TurnFrame::Thought { delta } => {
+                let _ = writeln!(self.stderr, "[thought] {delta}");
             }
-        };
+            TurnFrame::ToolCall { id, name, .. } => {
+                let _ = writeln!(self.stderr, "[tool_call] {name} ({id})");
+            }
+            TurnFrame::ToolCallUpdate {
+                id,
+                output,
+                status,
+                is_error,
+                exit_code,
+                ..
+            } => {
+                let _ = writeln!(
+                    self.stderr,
+                    "[tool_update] {id} status={status:?} is_error={is_error:?} exit_code={exit_code:?} bytes={}",
+                    output.len()
+                );
+            }
+            TurnFrame::Plan { text } => {
+                let _ = writeln!(self.stderr, "[plan] {text}");
+            }
+            TurnFrame::Status { message } => {
+                let _ = writeln!(self.stderr, "[status] {message}");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+async fn run_acp_session_with_hub(
+    hub: &AgentsHub,
+    handle: &RuntimeHandle,
+    work_dir: &Path,
+    run_id: &str,
+    message: Option<String>,
+    stdout: &mut (dyn Write + Send),
+    stderr: &mut (dyn Write + Send),
+) -> Result<()> {
+    let options = SessionOptions::new(work_dir)
+        .with_profile(SessionProfile::Agentic)
+        .with_permission_mode(PermissionMode::DenyAll)
+        .with_approval_handler(Some(Arc::new(CliFailClosedApprovalHandler)))
+        .with_env(vec![("NEXUS_RUN_ID".to_string(), run_id.to_string())]);
+    let session = hub.open_session(handle, options).await.map_err(|err| {
+        crate::errors::CliError::Other(format!(
+            "failed to open agent session ({})",
+            format_sanitized_refusal(&err)
+        ))
+    })?;
+
+    let turn_result = if let Some(msg) = message {
+        let _ = writeln!(stderr, "  Mode: single-shot");
+        execute_turn_with_cancel(session.as_ref(), msg, stdout, stderr).await
     } else {
-        eprintln!("  Mode: interactive");
-        eprintln!();
-        eprintln!("Type your message and press Enter. Press Ctrl+C to exit.");
-        eprintln!();
-
-        interactive_prompt_loop(&child, &agent.id)
+        let _ = writeln!(stderr, "  Mode: interactive");
+        let _ = writeln!(
+            stderr,
+            "Type your message and press Enter. Press Ctrl+C to exit."
+        );
+        run_interactive_loop(session.as_ref(), stdout, stderr).await
     };
 
-    let _ = cancel_tx.send(());
+    let close_result = session.close().await;
+    let reclaim_result = match close_result {
+        Ok(proof) if cli_reclaim_confirmed(&proof) => Ok(()),
+        Ok(proof) => Err(crate::errors::CliError::Other(format!(
+            "agent process reclaim unconfirmed (tree_exit={:?}, cleanup={:?})",
+            proof.tree_exit, proof.cleanup
+        ))),
+        Err(err) => Err(crate::errors::CliError::Other(format!(
+            "agent session close failed ({})",
+            format_sanitized_refusal(&err)
+        ))),
+    };
 
-    match result {
-        Ok(()) => {
-            let status = child.wait().await.map_err(|e| {
-                crate::errors::CliError::Other(format!("Failed to wait for agent: {e}"))
-            })?;
-            if let Some(code) = status.code() {
-                if code == 0 {
-                    eprintln!("Agent exited (code {code}).");
-                } else {
-                    eprintln!("Agent exited with code {code}.");
-                }
-            }
-        }
-        Err(e) => {
-            if child.id().is_some() {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-            }
-            eprintln!("Agent error: {e}");
-        }
-    }
-
-    Ok(())
-}
-
-/// Set up a Ctrl+C handler that sends a cancel signal.
-fn setup_cancel_handler(agent_id: String) -> tokio::sync::oneshot::Sender<()> {
-    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
-
-    tokio::spawn(async move {
-        tokio::signal::ctrl_c().await.ok();
-        tracing::info!(
-            agent_id = %agent_id,
-            "Ctrl+C received, initiating graceful shutdown"
-        );
-        eprintln!("\nShutting down agent (Ctrl+C)...");
-        drop(cancel_rx);
-    });
-
-    cancel_tx
-}
-
-/// Wait for the agent subprocess to exit with a timeout.
-async fn wait_for_agent_exit(
-    child: &mut tokio::process::Child,
-    agent_id: &str,
-) -> std::result::Result<(), String> {
-    let timeout_duration = std::time::Duration::from_mins(5);
-
-    match tokio::time::timeout(timeout_duration, child.wait()).await {
-        Ok(Ok(status)) => {
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "Agent {} exited with {}",
-                    agent_id,
-                    status
-                        .code()
-                        .map_or_else(|| "signal".to_string(), |c| format!("code {c}"))
-                ))
-            }
-        }
-        Ok(Err(e)) => Err(format!("Failed to wait for agent: {e}")),
-        Err(_) => Err(format!(
-            "Agent {} timed out after {}s",
-            agent_id,
-            timeout_duration.as_secs()
-        )),
+    match (turn_result, reclaim_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(turn_err), Ok(())) => Err(turn_err),
+        (Ok(()), Err(reclaim_err)) => Err(reclaim_err),
+        (Err(turn_err), Err(reclaim_err)) => Err(crate::errors::CliError::Other(format!(
+            "{reclaim_err}; turn error: {turn_err}"
+        ))),
     }
 }
 
-/// Simple interactive prompt loop.
-///
-/// This reads user input from stdin and forwards it. The full ACP
-/// integration (`LocalSet` + SDK prompt) will be wired in a follow-up.
-fn interactive_prompt_loop(
-    child: &tokio::process::Child,
-    agent_id: &str,
-) -> std::result::Result<(), String> {
-    use std::io::{BufRead, Write};
+enum TurnSelect {
+    Finished(std::result::Result<TurnOutcome, Refused>),
+    Cancelled,
+}
 
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
+async fn execute_turn_with_cancel(
+    session: &dyn agents_hub::Session,
+    prompt: String,
+    stdout: &mut (dyn Write + Send),
+    stderr: &mut (dyn Write + Send),
+) -> Result<()> {
+    let outcome = {
+        let mut sink = CliFrameSink { stdout, stderr };
+        tokio::select! {
+            res = session.turn(TurnRequest::Agentic { prompt }, &mut sink) => {
+                TurnSelect::Finished(res)
+            }
+            _ = tokio::signal::ctrl_c() => {
+                TurnSelect::Cancelled
+            }
+        }
+    };
 
-    eprintln!("(Connected to agent: {agent_id})");
-    eprintln!();
+    match outcome {
+        TurnSelect::Finished(Ok(_)) => {
+            let _ = writeln!(stdout);
+            let _ = stdout.flush();
+            Ok(())
+        }
+        TurnSelect::Finished(Err(err)) => Err(crate::errors::CliError::Other(format!(
+            "agent turn failed ({})",
+            format_sanitized_refusal(&err)
+        ))),
+        TurnSelect::Cancelled => {
+            if let Err(err) = session.cancel().await {
+                let _ = writeln!(
+                    stderr,
+                    "Cancel warning ({})",
+                    format_sanitized_refusal(&err)
+                );
+            }
+            Err(crate::errors::CliError::Other(
+                "agent turn cancelled (Ctrl+C)".to_string(),
+            ))
+        }
+    }
+}
 
+async fn run_interactive_loop_with_input<F>(
+    session: &dyn agents_hub::Session,
+    mut lines: tokio::sync::mpsc::Receiver<std::io::Result<Option<String>>>,
+    cancel: F,
+    stdout: &mut (dyn Write + Send),
+    stderr: &mut (dyn Write + Send),
+) -> Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>> + Send,
+{
+    tokio::pin!(cancel);
     loop {
-        if child.id().is_none() {
-            eprintln!("Agent process has exited.");
-            break;
-        }
+        let _ = write!(stderr, "> ");
+        let _ = stderr.flush();
 
-        eprint!("> ");
-        let _ = stdout.flush();
-
-        let mut input = String::new();
-        let read_result = stdin.lock().read_line(&mut input);
-        match read_result {
-            Ok(0) => {
-                eprintln!("\nExiting (EOF).");
+        let next_line = tokio::select! {
+            res = lines.recv() => res,
+            _ = &mut cancel => {
+                let _ = writeln!(stderr, "\nExiting (Ctrl+C).");
                 break;
             }
-            Ok(_) => {}
-            Err(e) => {
-                return Err(format!("Failed to read input: {e}"));
-            }
-        }
+        };
 
-        let trimmed = input.trim();
+        let line = match next_line {
+            Some(Ok(Some(line))) => line,
+            Some(Ok(None)) | None => {
+                let _ = writeln!(stderr, "\nExiting (EOF).");
+                break;
+            }
+            Some(Err(err)) => {
+                return Err(crate::errors::CliError::Other(format!(
+                    "failed to read stdin: {err}"
+                )));
+            }
+        };
+
+        let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-
-        if trimmed == "/quit" || trimmed == "/exit" || trimmed == "quit" || trimmed == "exit" {
-            eprintln!("Exiting.");
+        if matches!(trimmed, "/quit" | "/exit" | "quit" | "exit") {
+            let _ = writeln!(stderr, "Exiting.");
             break;
         }
 
-        eprintln!(
-            "  [note: ACP prompt integration pending — message '{trimmed}' not sent to agent]"
-        );
+        execute_turn_with_cancel(session, trimmed.to_string(), stdout, stderr).await?;
     }
-
     Ok(())
+}
+
+async fn run_interactive_loop(
+    session: &dyn agents_hub::Session,
+    stdout: &mut (dyn Write + Send),
+    stderr: &mut (dyn Write + Send),
+) -> Result<()> {
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Option<String>>>(1);
+    std::thread::Builder::new()
+        .name("nexus42-acp-stdin".to_string())
+        .spawn(move || {
+            use std::io::BufRead;
+
+            let stdin = std::io::stdin();
+            let mut reader = stdin.lock();
+            loop {
+                let mut buf = String::new();
+                match reader.read_line(&mut buf) {
+                    Ok(0) => {
+                        let _ = tx.blocking_send(Ok(None));
+                        break;
+                    }
+                    Ok(_) => {
+                        if tx.blocking_send(Ok(Some(buf))).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.blocking_send(Err(err));
+                        break;
+                    }
+                }
+            }
+        })
+        .map_err(|err| {
+            crate::errors::CliError::Other(format!("failed to spawn stdin reader: {err}"))
+        })?;
+
+    run_interactive_loop_with_input(session, rx, tokio::signal::ctrl_c(), stdout, stderr).await
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use agents_hub::FailureStage;
+    use async_trait::async_trait;
 
     #[test]
     fn output_format_parse_table() {
@@ -1468,5 +1839,496 @@ mod tests {
         assert!(validate_agent_ref("bad$agent").is_err());
         assert!(validate_agent_ref("bad`agent").is_err());
         assert!(validate_agent_ref("badαagent").is_err());
+    }
+
+    #[test]
+    fn cli_acp_spec_id_normalizes_and_avoids_builtin_collisions() {
+        for builtin in ["claude", "codex", "dsh", "omp", "pi", "opencode"] {
+            let id = cli_acp_spec_id(builtin);
+            assert!(id.starts_with("nexus-cli-acp-"), "prefixed: {id}");
+            assert_ne!(id, builtin);
+            assert!(id.len() <= 64);
+            assert!(id
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_')));
+        }
+
+        let messy = cli_acp_spec_id("Org/My Agent@2026___");
+        assert!(messy.starts_with("nexus-cli-acp-org-my-agent-2026"));
+        assert!(!messy.ends_with(['-', '_']));
+        assert!(messy.len() <= 64);
+
+        let long = cli_acp_spec_id(&"A".repeat(120));
+        assert_eq!(long.len(), 64);
+        assert!(long.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+
+        assert_eq!(cli_acp_spec_id(""), "nexus-cli-acp-agent");
+        assert_eq!(cli_acp_spec_id("///___"), "nexus-cli-acp-agent");
+    }
+
+    #[test]
+    fn format_sanitized_refusal_never_echoes_raw_message_secret() {
+        let sentinel = "SECRET_CLI_REFUSAL_SENTINEL_777";
+        let refused = Refused::new(Refusal::ProtocolError, sentinel).with_diagnostic(
+            agents_hub::DiagnosticContext::new(FailureStage::Stream)
+                .with_exit_code(137)
+                .with_protocol_code(-32000),
+        );
+        let formatted = format_sanitized_refusal(&refused);
+        assert!(formatted.contains("code=PROTOCOL_ERROR"));
+        assert!(formatted.contains("recovery=retry"));
+        assert!(formatted.contains("stage=stream"));
+        assert!(formatted.contains("exit_code=137"));
+        assert!(formatted.contains("protocol_code=-32000"));
+        assert!(!formatted.contains(sentinel));
+    }
+
+    #[tokio::test]
+    async fn doctor_json_reports_26_builtin_entries_with_redacted_runtime_and_filters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hub = AgentsHub::new().with_cwd(tmp.path());
+
+        let json_str = run_doctor_with_hub(&hub, DoctorOptions::new(), true)
+            .await
+            .expect("doctor json succeeds");
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid json");
+        let entries = parsed["entries"].as_array().expect("entries array");
+        assert_eq!(entries.len(), 26, "expected 26 built-in entries");
+        for entry in entries {
+            assert!(
+                entry["runtime"].is_null(),
+                "runtime must be redacted to null: {entry}"
+            );
+            assert!(
+                entry.get("display_name").is_some(),
+                "display_name field required: {entry}"
+            );
+            assert!(
+                entry.get("install_hint").is_some(),
+                "install_hint field required: {entry}"
+            );
+            assert!(
+                entry.get("login_hint").is_some(),
+                "login_hint field required: {entry}"
+            );
+        }
+
+        let omp_json = run_doctor_with_hub(
+            &hub,
+            DoctorOptions::new().with_entry(Some("omp".to_string())),
+            true,
+        )
+        .await
+        .expect("omp filter succeeds");
+        let omp_parsed: serde_json::Value = serde_json::from_str(&omp_json).expect("valid json");
+        let omp_entries = omp_parsed["entries"].as_array().expect("entries array");
+        assert_eq!(omp_entries.len(), 1);
+        assert_eq!(omp_entries[0]["entry"], "omp");
+        assert_eq!(omp_entries[0]["display_name"], "oh-my-pi");
+
+        let pi_json = run_doctor_with_hub(
+            &hub,
+            DoctorOptions::new().with_entry(Some("pi".to_string())),
+            true,
+        )
+        .await
+        .expect("pi filter succeeds");
+        let pi_parsed: serde_json::Value = serde_json::from_str(&pi_json).expect("valid json");
+        let pi_entries = pi_parsed["entries"].as_array().expect("entries array");
+        assert_eq!(pi_entries.len(), 1);
+        assert_eq!(pi_entries[0]["entry"], "pi");
+        assert_eq!(pi_entries[0]["display_name"], "Pi Coding Agent");
+
+        let err = run_doctor_with_hub(
+            &hub,
+            DoctorOptions::new().with_entry(Some("definitely-unknown-agent-xyz".to_string())),
+            true,
+        )
+        .await
+        .expect_err("unknown filter must fail");
+        assert!(
+            err.to_string().contains("code=INVALID_INPUT"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn doctor_table_renders_expected_columns_without_paths_or_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hub = AgentsHub::new().with_cwd(tmp.path());
+
+        let table = run_doctor_with_hub(&hub, DoctorOptions::new(), false)
+            .await
+            .expect("doctor table succeeds");
+        let header = table.lines().next().expect("header line");
+        for col in ["ENTRY", "NAME", "STATUS", "AUTH", "HINT"] {
+            assert!(header.contains(col), "missing header {col}: {header}");
+        }
+        assert!(table.contains("oh-my-pi"));
+        assert!(table.contains("Pi Coding Agent"));
+        assert!(
+            !table.contains("/usr/bin/") && !table.contains("/opt/homebrew/bin/"),
+            "table must not leak absolute executable paths: {table}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn register_acp_agent_rejects_world_writable_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("untrusted-acp-agent");
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = std::fs::metadata(&exe).unwrap().permissions();
+        perms.set_mode(0o777);
+        std::fs::set_permissions(&exe, perms).unwrap();
+
+        let hub = AgentsHub::new().with_cwd(tmp.path());
+        let spec = AcpAgentSpec::new(cli_acp_spec_id("untrusted"), exe.to_string_lossy().as_ref());
+        let err = hub
+            .register_acp_agent(spec, &ProbeEnv::current())
+            .await
+            .expect_err("world-writable executable must be rejected");
+        assert_eq!(err.code, Refusal::UntrustedFile);
+        assert_eq!(err.stage(), Some(FailureStage::Trust));
+    }
+
+    #[tokio::test]
+    async fn register_acp_agent_rejects_missing_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hub = AgentsHub::new().with_cwd(tmp.path());
+        let spec = AcpAgentSpec::new(
+            cli_acp_spec_id("missing"),
+            "nexus-definitely-missing-acp-binary-xyz",
+        );
+        let err = hub
+            .register_acp_agent(spec, &ProbeEnv::current())
+            .await
+            .expect_err("missing executable must be rejected");
+        assert_eq!(err.code, Refusal::NotInstalled);
+    }
+
+    struct MockCliSession {
+        handle: agents_hub::SessionHandle,
+        proof: ReclaimProof,
+        closed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait]
+    impl agents_hub::Session for MockCliSession {
+        fn id(&self) -> agents_hub::SessionHandle {
+            self.handle.clone()
+        }
+
+        fn capabilities(&self) -> agents_hub::Capabilities {
+            agents_hub::Capabilities {
+                streaming: true,
+                cancel: true,
+                permission_policy: true,
+                mcp_injection: false,
+                resume: false,
+            }
+        }
+
+        async fn attest(&self) -> std::result::Result<agents_hub::Attestation, Refused> {
+            Err(Refusal::Unsupported.into())
+        }
+
+        async fn turn(
+            &self,
+            request: TurnRequest,
+            sink: &mut dyn FrameSink,
+        ) -> std::result::Result<TurnOutcome, Refused> {
+            let prompt = match request {
+                TurnRequest::Agentic { prompt } => prompt,
+                _ => "unexpected".to_string(),
+            };
+            sink.push(TurnFrame::Text {
+                delta: format!("echo:{prompt}"),
+            })?;
+            Ok(TurnOutcome {
+                stop: agents_hub::StopReason::EndTurn,
+                usage: None,
+            })
+        }
+
+        async fn set_model(
+            &self,
+            _selection: agents_hub::ModelSelection,
+        ) -> std::result::Result<(), Refused> {
+            Err(Refusal::Unsupported.into())
+        }
+
+        async fn cancel(&self) -> std::result::Result<(), Refused> {
+            Ok(())
+        }
+
+        async fn close(&self) -> std::result::Result<ReclaimProof, Refused> {
+            self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.proof.clone())
+        }
+    }
+
+    struct MockCliDriver {
+        proof: ReclaimProof,
+        closed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait]
+    impl agents_hub::Driver for MockCliDriver {
+        fn id(&self) -> agents_hub::DriverId {
+            agents_hub::DriverId::Acp
+        }
+
+        fn transport(&self) -> agents_hub::Transport {
+            agents_hub::Transport::Acp { args: Vec::new() }
+        }
+
+        fn declared(&self) -> agents_hub::Capabilities {
+            agents_hub::Capabilities {
+                streaming: true,
+                cancel: true,
+                permission_policy: true,
+                mcp_injection: false,
+                resume: false,
+            }
+        }
+
+        fn supports_session_env(&self) -> bool {
+            true
+        }
+
+        async fn probe(
+            &self,
+            runtime: &RuntimeHandle,
+            _registry: &agents_hub::RuntimeRegistry,
+            profile: SessionProfile,
+        ) -> std::result::Result<agents_hub::ProbeReport, Refused> {
+            let declared = self.declared();
+            Ok(agents_hub::ProbeReport::new(
+                runtime.clone(),
+                agents_hub::DriverId::Acp,
+                profile,
+                declared,
+                agents_hub::CapabilitySupportSet::from_capabilities(declared),
+                vec![SessionProfile::Agentic],
+                agents_hub::PureReasoningSupport::all(
+                    agents_hub::CapabilitySupport::ProtocolUnsupported,
+                ),
+                agents_hub::StructuredShotSupport::all(
+                    agents_hub::CapabilitySupport::ProtocolUnsupported,
+                ),
+                agents_hub::HostAuthStatus::Ready,
+                Duration::from_millis(1),
+            ))
+        }
+
+        async fn open(
+            &self,
+            _runtime: &RuntimeHandle,
+            _registry: &agents_hub::RuntimeRegistry,
+            _options: SessionOptions,
+        ) -> std::result::Result<Box<dyn agents_hub::Session>, Refused> {
+            Ok(Box::new(MockCliSession {
+                handle: agents_hub::SessionHandle::mint(),
+                proof: self.proof.clone(),
+                closed: Arc::clone(&self.closed),
+            }))
+        }
+    }
+
+    async fn run_mock_cli_turn(proof: ReclaimProof) -> (Result<()>, String, bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let fixture = tmp.path().join("mock-acp-bin");
+        std::fs::write(&fixture, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&fixture).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fixture, perms).unwrap();
+        }
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let driver: Arc<dyn agents_hub::Driver> = Arc::new(MockCliDriver {
+            proof,
+            closed: Arc::clone(&closed),
+        });
+        let binding = agents_hub::ProfileBinding::new(
+            "acp".to_string(),
+            vec![SessionProfile::Agentic],
+            driver.transport(),
+        );
+        let verified = agents_hub::VerifiedRuntime::verify(
+            cli_acp_spec_id("mock"),
+            vec![binding],
+            None,
+            &fixture,
+        )
+        .expect("verify fixture");
+        let hub = AgentsHub::with_drivers(vec![driver], tmp.path());
+        let handle = hub.registry().issue(verified);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let result = run_acp_session_with_hub(
+            &hub,
+            &handle,
+            tmp.path(),
+            "run_mock",
+            Some("hello".to_string()),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await;
+        (
+            result,
+            String::from_utf8_lossy(&stdout).into_owned(),
+            closed.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    }
+
+    #[tokio::test]
+    async fn run_acp_session_streams_text_and_requires_confirmed_reclaim() {
+        let confirmed = ReclaimProof::new(
+            None,
+            agents_hub::ReclaimReason::Shutdown,
+            agents_hub::LeaderExit::NotObserved,
+            TreeExit::Gone,
+            agents_hub::AbortObservation::NotRequested,
+            Cleanup::NotNeeded,
+        );
+        let (ok_res, ok_out, ok_closed) = run_mock_cli_turn(confirmed).await;
+        assert!(ok_res.is_ok(), "confirmed reclaim must succeed: {ok_res:?}");
+        assert!(ok_closed, "session.close() must be called");
+        assert!(
+            ok_out.contains("echo:hello"),
+            "stdout missing text: {ok_out}"
+        );
+
+        let alive = ReclaimProof::new(
+            Some(42),
+            agents_hub::ReclaimReason::Shutdown,
+            agents_hub::LeaderExit::NotObserved,
+            TreeExit::Alive {
+                survivors: vec![agents_hub::Survivor::new(43, 42, "child")],
+            },
+            agents_hub::AbortObservation::NotRequested,
+            Cleanup::Done {
+                escalated_to_kill: true,
+            },
+        );
+        let (alive_res, _, alive_closed) = run_mock_cli_turn(alive).await;
+        assert!(alive_closed, "session.close() must be called");
+        assert!(
+            alive_res.is_err(),
+            "TreeExit::Alive must fail instead of reporting success"
+        );
+
+        let unverified = ReclaimProof::new(
+            Some(42),
+            agents_hub::ReclaimReason::Shutdown,
+            agents_hub::LeaderExit::NotObserved,
+            TreeExit::Unverified,
+            agents_hub::AbortObservation::NotRequested,
+            Cleanup::Failed {
+                detail: "unverified".to_string(),
+            },
+        );
+        let (unv_res, _, unv_closed) = run_mock_cli_turn(unverified).await;
+        assert!(unv_closed, "session.close() must be called");
+        assert!(
+            unv_res.is_err(),
+            "TreeExit::Unverified must fail instead of reporting success"
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_loop_exits_immediately_on_cancel_while_input_channel_stays_open() {
+        let session = MockCliSession {
+            handle: agents_hub::SessionHandle::mint(),
+            proof: ReclaimProof::new(
+                None,
+                agents_hub::ReclaimReason::Shutdown,
+                agents_hub::LeaderExit::NotObserved,
+                TreeExit::Gone,
+                agents_hub::AbortObservation::NotRequested,
+                Cleanup::NotNeeded,
+            ),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        let (_tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Option<String>>>(1);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        let res = run_interactive_loop_with_input(
+            &session,
+            rx,
+            std::future::ready(Ok(())),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await;
+
+        assert!(res.is_ok(), "cancel must return Ok(()): {res:?}");
+        let err_text = String::from_utf8_lossy(&stderr);
+        assert!(
+            err_text.contains("Exiting (Ctrl+C)."),
+            "stderr missing Ctrl+C exit message: {err_text}"
+        );
+    }
+
+    #[test]
+    fn handle_probe_result_fails_and_sanitizes_all_refusals() {
+        let agent = registry::AgentEntry {
+            id: "probe-fixture".to_string(),
+            name: "Probe Fixture".to_string(),
+            version: "1.2.3".to_string(),
+            description: None,
+            repository: None,
+            authors: None,
+            license: None,
+            icon: None,
+            distribution: registry::Distribution {
+                npx: Some(registry::NpxDistribution {
+                    package: "@fixture/probe@1.2.3".to_string(),
+                    args: None,
+                    env: None,
+                }),
+                binary: None,
+            },
+        };
+        let sentinel = "SECRET_PROBE_SENTINEL_919";
+        for (code, expected_code) in [
+            (Refusal::ProtocolError, "code=PROTOCOL_ERROR"),
+            (Refusal::Timeout, "code=TIMEOUT"),
+            (Refusal::UntrustedFile, "code=UNTRUSTED_FILE"),
+        ] {
+            let refused = Refused::new(code, sentinel)
+                .with_diagnostic(agents_hub::DiagnosticContext::new(FailureStage::Initialize));
+            let mut out = Vec::new();
+            let res = handle_probe_result(&agent, Ok(Err(refused)), &mut out);
+            let err = res.expect_err("all refusals must fail probe");
+            let stdout = String::from_utf8_lossy(&out);
+            assert!(
+                stdout.contains("✗ Agent probe failed"),
+                "stdout missing failure header for {expected_code}: {stdout}"
+            );
+            assert!(
+                stdout.contains(expected_code),
+                "stdout missing sanitized code {expected_code}: {stdout}"
+            );
+            assert!(
+                stdout.contains("stage=initialize"),
+                "stdout missing stage for {expected_code}: {stdout}"
+            );
+            assert!(
+                !stdout.contains(sentinel),
+                "stdout leaked sentinel for {expected_code}: {stdout}"
+            );
+            assert!(
+                !err.to_string().contains(sentinel),
+                "error leaked sentinel for {expected_code}: {err}"
+            );
+        }
     }
 }

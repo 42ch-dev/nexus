@@ -20,6 +20,10 @@
 //! - dsh two messages → [`scripted_two_messages_conform`]
 //! - dsh partial-then-fail →
 //!   [`scripted_partial_then_fail_has_one_terminal`]
+//! - mid-stream `TurnFrame::Usage` →
+//!   [`scripted_mid_stream_usage_emits_no_extra_wire_events_and_conforms`]
+//! - `FailureStage::Stream` + `DiagnosticContext` refusal →
+//!   [`scripted_stream_failure_with_diagnostic_conforms`]
 //! - codex mutated frame →
 //!   [`mutated_wire_stream_turns_runner_red`]
 
@@ -30,11 +34,11 @@ use std::sync::Arc;
 
 use agents_hub::{
     AbortObservation, Attestation, Capabilities, CapabilitySupport, CapabilitySupportSet, Cleanup,
-    Driver, DriverId, FrameSink, HostAuthStatus, LeaderExit, ModelSelection, ProbeReport,
-    ProfileBinding, PureReasoningSupport, ReclaimProof, ReclaimReason, Refusal, Refused,
-    RuntimeHandle, RuntimeRegistry, Session, SessionHandle, SessionOptions, SessionProfile,
-    StopReason, StructuredShotSupport, ToolCallStatus, Transport, TreeExit, TurnFrame, TurnOutcome,
-    TurnRequest, VerifiedRuntime,
+    DiagnosticContext, Driver, DriverId, FailureStage, FrameSink, HostAuthStatus, LeaderExit,
+    ModelSelection, ProbeReport, ProfileBinding, PureReasoningSupport, ReclaimProof, ReclaimReason,
+    Refusal, Refused, RuntimeHandle, RuntimeRegistry, Session, SessionHandle, SessionOptions,
+    SessionProfile, StopReason, StructuredShotSupport, ToolCallStatus, Transport, TreeExit,
+    TurnFrame, TurnOutcome, TurnRequest, Usage, UsageFrame, VerifiedRuntime,
 };
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -75,12 +79,30 @@ enum Scenario {
     CancelHonestNoop,
     TwoMessages,
     PartialThenFail,
+    MidStreamUsage,
+    StreamFailureWithDiagnostic,
 }
 
 struct ScriptedSession {
     handle: SessionHandle,
     scenario: Scenario,
     cancelled: Arc<Notify>,
+}
+
+fn push_sample_tool_call(sink: &mut dyn FrameSink) -> Result<(), Refused> {
+    sink.push(TurnFrame::ToolCall {
+        id: "call-1".to_string(),
+        name: "read".to_string(),
+        input: serde_json::json!({ "path": "a" }),
+    })?;
+    sink.push(TurnFrame::ToolCallUpdate {
+        id: "call-1".to_string(),
+        output: "done".to_string(),
+        status: Some(ToolCallStatus::Completed),
+        is_error: Some(false),
+        exit_code: Some(0),
+        diff: None,
+    })
 }
 
 #[async_trait]
@@ -116,19 +138,7 @@ impl Session for ScriptedSession {
                 sink.push(TurnFrame::Thought {
                     delta: "thinking".to_string(),
                 })?;
-                sink.push(TurnFrame::ToolCall {
-                    id: "call-1".to_string(),
-                    name: "read".to_string(),
-                    input: serde_json::json!({ "path": "a" }),
-                })?;
-                sink.push(TurnFrame::ToolCallUpdate {
-                    id: "call-1".to_string(),
-                    output: "done".to_string(),
-                    status: Some(ToolCallStatus::Completed),
-                    is_error: Some(false),
-                    exit_code: Some(0),
-                    diff: None,
-                })?;
+                push_sample_tool_call(sink)?;
                 Ok(TurnOutcome {
                     stop: StopReason::EndTurn,
                     usage: None,
@@ -138,19 +148,7 @@ impl Session for ScriptedSession {
                 sink.push(TurnFrame::Text {
                     delta: "hello".to_string(),
                 })?;
-                sink.push(TurnFrame::ToolCall {
-                    id: "call-1".to_string(),
-                    name: "read".to_string(),
-                    input: serde_json::json!({ "path": "a" }),
-                })?;
-                sink.push(TurnFrame::ToolCallUpdate {
-                    id: "call-1".to_string(),
-                    output: "done".to_string(),
-                    status: Some(ToolCallStatus::Completed),
-                    is_error: Some(false),
-                    exit_code: Some(0),
-                    diff: None,
-                })?;
+                push_sample_tool_call(sink)?;
                 Ok(TurnOutcome {
                     stop: StopReason::EndTurn,
                     usage: None,
@@ -195,6 +193,33 @@ impl Session for ScriptedSession {
                     delta: "partial".to_string(),
                 })?;
                 Err(Refused::new(Refusal::Timeout, "deadline elapsed"))
+            }
+            Scenario::MidStreamUsage => {
+                let first = Usage::new(120, 45);
+                let final_usage = Usage::new(140, 60);
+                sink.push(TurnFrame::Usage {
+                    usage: UsageFrame::from(first),
+                })?;
+                sink.push(TurnFrame::Text {
+                    delta: "hi".to_string(),
+                })?;
+                sink.push(TurnFrame::Usage {
+                    usage: UsageFrame::from(final_usage),
+                })?;
+                Ok(TurnOutcome {
+                    stop: StopReason::EndTurn,
+                    usage: Some(final_usage),
+                })
+            }
+            Scenario::StreamFailureWithDiagnostic => {
+                let message = format!("stream failed: {}", "x".repeat(600));
+                Err(
+                    Refused::new(Refusal::ProtocolError, message).with_diagnostic(
+                        DiagnosticContext::new(FailureStage::Stream)
+                            .with_exit_code(137)
+                            .with_protocol_code(-32000),
+                    ),
+                )
             }
         }
     }
@@ -553,6 +578,60 @@ async fn scripted_partial_then_fail_has_one_terminal() {
         ),
         "partial-then-fail must end with one failure terminal: {events:?}"
     );
+    let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
+    assert!(report.passed(), "expected a clean report: {report}");
+}
+
+/// Mid-stream `TurnFrame::Usage` interleaved with `TurnFrame::Text` emits zero
+/// extra wire events (`OpStarted`, `MessageDelta`, `OpFinished(EndTurn)`) and
+/// passes conformance.
+#[tokio::test]
+async fn scripted_mid_stream_usage_emits_no_extra_wire_events_and_conforms() {
+    let (_tmp, runtime, root) = open_runtime(Scenario::MidStreamUsage);
+    let session_id = open_session(&runtime, &root).await;
+    let (_op_id, stream) = prompt_stream(&runtime, session_id).await;
+    let events = collect_events(stream).await;
+    assert_eq!(
+        events.len(),
+        3,
+        "mid-stream usage must emit zero extra wire events: {events:?}"
+    );
+    assert!(matches!(events[0], ProviderHostEvent::OpStarted(_)));
+    assert!(matches!(
+        &events[1],
+        ProviderHostEvent::MessageDelta(delta) if delta.text == "hi"
+    ));
+    assert!(matches!(
+        &events[2],
+        ProviderHostEvent::OpFinished(finished)
+            if matches!(finished.reason, ProviderHostEventFinishReason::EndTurn)
+    ));
+    let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
+    assert!(report.passed(), "expected a clean report: {report}");
+    assert_eq!(report.event_count, 3);
+}
+
+/// Refusal with `FailureStage::Stream` and `DiagnosticContext` (`exit_code`,
+/// `protocol_code`) maps to one conforming `OpFailed` (closed 7-token
+/// `error_category` and <= 512B message). Sanitized `tracing` non-echo of
+/// `refused.message` is covered deterministically in `wire.rs` unit tests.
+#[tokio::test]
+async fn scripted_stream_failure_with_diagnostic_conforms() {
+    let (_tmp, runtime, root) = open_runtime(Scenario::StreamFailureWithDiagnostic);
+    let session_id = open_session(&runtime, &root).await;
+    let (_op_id, stream) = prompt_stream(&runtime, session_id).await;
+    let events = collect_events(stream).await;
+
+    let terminal_events = terminals(&events);
+    assert_eq!(terminal_events.len(), 1, "exactly one terminal: {events:?}");
+    match terminal_events[0] {
+        ProviderHostEvent::OpFailed(failed) => {
+            assert_eq!(failed.error_category, "protocol_error");
+            assert_eq!(failed.error_message.len(), 512);
+        }
+        other => panic!("expected OpFailed terminal, got {other:?}"),
+    }
+
     let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
     assert!(report.passed(), "expected a clean report: {report}");
 }

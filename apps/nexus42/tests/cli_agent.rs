@@ -311,12 +311,14 @@ ctr_persist = "default"
     assert!(!content_after.contains("my-test-agent"));
 }
 
-/// v1.193 P1-T4 (AC2/AC5): the daemon-health leaves `acp status` and
-/// `acp doctor` (loopback `DaemonClient` probes) are removed — unknown, not
-/// hidden — as are the dead `session`/`policy`/`permission` control-plane groups.
+/// v1.193 P1-T4 (AC2/AC5): the daemon-health leaf `acp status` (loopback
+/// `DaemonClient` probe) and the dead `session`/`policy`/`permission`
+/// control-plane groups are removed — unknown, not hidden. `acp doctor` is
+/// retained as local `agents-hub` harness diagnostics (not a loopback daemon
+/// probe) and must parse.
 #[test]
 fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
-    for leaf in ["status", "doctor", "session", "policy", "permission"] {
+    for leaf in ["status", "session", "policy", "permission"] {
         Command::cargo_bin("nexus42")
             .unwrap()
             .args(["acp", leaf])
@@ -324,6 +326,13 @@ fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
             .code(2)
             .stderr(predicate::str::contains("unrecognized subcommand"));
     }
+
+    Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["acp", "doctor", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--json"));
 
     for args in [["acp", "registry", "--help"], ["acp", "agent", "--help"]] {
         Command::cargo_bin("nexus42")
@@ -367,4 +376,34 @@ fn help_shows_acp_top_level() {
         .assert()
         .success()
         .stdout(predicate::str::contains("ACP capability plane"));
+}
+
+#[test]
+fn acp_doctor_json_with_verbose_emits_valid_json_stdout() {
+    let tmp = TempDir::new().expect("Failed to create temp dir");
+
+    let output = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["--verbose", "acp", "doctor", "--json"])
+        .env("HOME", tmp.path())
+        .output()
+        .expect("Failed to execute command");
+
+    assert!(
+        output.status.success(),
+        "acp doctor --json with --verbose failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "stdout must be valid JSON even with --verbose: {err}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        )
+    });
+    assert!(
+        parsed["entries"].is_array(),
+        "doctor JSON report must contain entries array: {parsed}"
+    );
 }
