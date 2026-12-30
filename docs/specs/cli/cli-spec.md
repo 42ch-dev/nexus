@@ -217,7 +217,7 @@ V2 命令面按以下顶层执行（pre-release 允许破坏性调整）。
 
 设计约束：
 
-- 无 CLI daemon 运行控制；`acp` 保留 registry/probe/agent/run，不提供 `acp status|doctor` loopback 诊断。`acp session|policy|permission` 已移除：ACP 权限按请求无状态裁决，活跃会话经宿主 `/v1/daemon/agent-host/sessions` API 在 Web Settings 中管理。
+- 无 CLI daemon 运行控制；`acp` 保留 registry/probe/agent/run/doctor（其中 `acp doctor` 为本机 `agents-hub` harness 诊断，不是 loopback 守护进程探测；`acp status` 仍已移除）。`acp session|policy|permission` 已移除：ACP 权限按请求无状态裁决，活跃会话经宿主 `/v1/daemon/agent-host/sessions` API 在 Web Settings 中管理。
 - `creator` 统一承载 Creator 本地知识资产：`soul` / `memory` / `world kb` 作为 Creator 子命令，不再分散为平级心智入口。
 - KB 操作入口只有 canonical `creator world kb ...`（`nexus-knowledge` + `nexus-narrative`）。work-scope `creator kb` 命令组及其文件索引已退役（V1.231，ADR K1），User/global knowledge 同样已退役；两者都没有兼容别名或替代命令组。
 

@@ -311,12 +311,14 @@ ctr_persist = "default"
     assert!(!content_after.contains("my-test-agent"));
 }
 
-/// v1.193 P1-T4 (AC2/AC5): the daemon-health leaves `acp status` and
-/// `acp doctor` (loopback `DaemonClient` probes) are removed — unknown, not
-/// hidden — as are the dead `session`/`policy`/`permission` control-plane groups.
+/// v1.193 P1-T4 (AC2/AC5): the daemon-health leaf `acp status` (loopback
+/// `DaemonClient` probe) and the dead `session`/`policy`/`permission`
+/// control-plane groups are removed — unknown, not hidden. `acp doctor` is
+/// retained as local `agents-hub` harness diagnostics (not a loopback daemon
+/// probe) and must parse.
 #[test]
 fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
-    for leaf in ["status", "doctor", "session", "policy", "permission"] {
+    for leaf in ["status", "session", "policy", "permission"] {
         Command::cargo_bin("nexus42")
             .unwrap()
             .args(["acp", leaf])
@@ -324,6 +326,13 @@ fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
             .code(2)
             .stderr(predicate::str::contains("unrecognized subcommand"));
     }
+
+    Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["acp", "doctor", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--json"));
 
     for args in [["acp", "registry", "--help"], ["acp", "agent", "--help"]] {
         Command::cargo_bin("nexus42")
